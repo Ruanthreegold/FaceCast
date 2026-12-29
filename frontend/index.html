@@ -1,0 +1,1746 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FaceCast 识面 · 本地视频人脸智能归类工具</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --bg-elev: #111827;
+      --card: #151e2e;
+      --card-hover: #1a2538;
+      --border: #243147;
+      --border-strong: #334666;
+      --text: #eef2f9;
+      --text-dim: #94a3b8;
+      --text-muted: #64748b;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.15);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.15);
+      --purple: #a855f7;
+      --purple-soft: rgba(168, 85, 247, 0.15);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.15);
+      --radius: 14px;
+      --radius-sm: 9px;
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at 12% 0%, #142138 0%, var(--bg) 42%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+      padding-bottom: 92px;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(11, 15, 23, 0.88);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 13px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-icon {
+      width: 38px; height: 38px; border-radius: 11px;
+      background: linear-gradient(135deg, #38bdf8, #818cf8);
+      display: grid; place-items: center;
+      font-size: 18px; font-weight: 800; color: #08101c;
+      box-shadow: 0 6px 18px rgba(56, 189, 248, 0.3);
+    }
+    .brand h1 { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .os-pill {
+      font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 99px;
+      background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(56,189,248,0.3);
+    }
+    .brand p { font-size: 12px; color: var(--text-dim); }
+
+    .tabs {
+      display: flex; gap: 5px; background: var(--bg-elev);
+      padding: 4px; border-radius: 11px; border: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      background: transparent; border: none; color: var(--text-dim);
+      padding: 7px 13px; border-radius: 8px; font-size: 13px; font-weight: 600;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+      transition: all 0.16s ease;
+    }
+    .tab-btn:hover { color: var(--text); background: rgba(255,255,255,0.04); }
+    .tab-btn.active {
+      background: var(--card-hover); color: var(--text);
+      box-shadow: inset 0 0 0 1px var(--border-strong);
+    }
+    .badge-num {
+      font-size: 11px; padding: 1px 7px; border-radius: 99px;
+      background: rgba(148, 163, 184, 0.16); color: var(--text-dim);
+    }
+    .tab-btn.active .badge-num { background: var(--accent-soft); color: var(--accent); }
+
+    .container { max-width: 1440px; margin: 0 auto; padding: 18px 24px 0; }
+
+    .control-bar {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 14px 18px;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+      box-shadow: var(--shadow);
+    }
+    .path-group {
+      flex: 1 1 300px; display: flex; align-items: center; gap: 8px;
+      background: var(--bg-elev); border: 1px solid var(--border);
+      border-radius: var(--radius-sm); padding: 4px 6px 4px 12px;
+    }
+    .path-group span { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+    .path-input {
+      flex: 1; background: transparent; border: none; color: var(--text);
+      font-size: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, Menlo, monospace;
+      outline: none; min-width: 160px;
+    }
+    .scope-checks { display: flex; align-items: center; gap: 12px; font-size: 12.5px; color: var(--text-dim); }
+    .scope-checks label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+    input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
+
+    .btn {
+      border: 1px solid var(--border-strong); background: var(--bg-elev); color: var(--text);
+      padding: 8px 13px; border-radius: var(--radius-sm); font-size: 13px; font-weight: 600;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+      transition: all 0.15s ease; white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { background: var(--card-hover); border-color: #47628d; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: linear-gradient(135deg, #0284c7, #2563eb); border-color: #38bdf8; color: #fff; }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.12); background: linear-gradient(135deg, #0284c7, #2563eb); }
+    .btn-purple { background: linear-gradient(135deg, #7e22ce, #6366f1); border-color: #c084fc; color: #fff; }
+    .btn-purple:hover:not(:disabled) { filter: brightness(1.12); background: linear-gradient(135deg, #7e22ce, #6366f1); }
+    .btn-success { background: linear-gradient(135deg, #16a34a, #15803d); border-color: #4ade80; color: #fff; }
+    .btn-success:hover:not(:disabled) { filter: brightness(1.1); background: linear-gradient(135deg, #16a34a, #15803d); }
+    .btn-danger { background: var(--red-soft); border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; }
+    .btn-danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.25); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+    .btn-ghost { background: transparent; border-color: var(--border); color: var(--text-dim); }
+    .btn-ghost:hover:not(:disabled) { color: var(--text); background: rgba(255,255,255,0.05); }
+
+    .progress-box {
+      margin-top: 14px;
+      background: linear-gradient(90deg, rgba(14, 165, 233, 0.12), rgba(99, 102, 241, 0.1));
+      border: 1px solid rgba(56, 189, 248, 0.4); border-radius: var(--radius);
+      padding: 14px 18px; display: none;
+    }
+    .progress-box.visible { display: block; }
+    .progress-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; font-size: 13px; }
+    .progress-msg { font-weight: 600; color: #e0f2fe; }
+    .progress-track { height: 7px; border-radius: 99px; background: rgba(15, 23, 42, 0.7); overflow: hidden; }
+    .progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #38bdf8, #818cf8); border-radius: 99px; transition: width 0.25s ease; }
+
+    .filter-row { margin-top: 16px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pill {
+      border: 1px solid var(--border); background: var(--card); color: var(--text-dim);
+      padding: 6px 13px; border-radius: 99px; font-size: 12.5px; font-weight: 600;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: all 0.15s;
+    }
+    .pill:hover { border-color: var(--border-strong); color: var(--text); }
+    .pill.active { border-color: var(--accent); background: var(--accent-soft); color: #e0f2fe; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .dot-green { background: var(--green); }
+    .dot-amber { background: var(--amber); }
+    .dot-purple { background: var(--purple); }
+    .dot-gray { background: var(--text-muted); }
+    .dot-blue { background: var(--accent); }
+
+    .section-title {
+      margin: 20px 0 12px; font-size: 14px; font-weight: 700; color: var(--text-dim);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    }
+    .cluster-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 14px; }
+    .cluster-card {
+      background: linear-gradient(180deg, rgba(168, 85, 247, 0.08), var(--card) 55%);
+      border: 1px solid rgba(168, 85, 247, 0.38); border-radius: var(--radius);
+      padding: 16px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .cluster-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .cluster-avatars { display: flex; gap: 6px; }
+    .cluster-members {
+      display: flex; flex-direction: column; gap: 6px;
+      background: rgba(11, 15, 23, 0.45); border-radius: 10px; padding: 10px; border: 1px solid var(--border);
+    }
+    .cluster-member-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+    .cluster-member-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+    .cluster-action { display: flex; gap: 8px; align-items: center; }
+
+    .video-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+    .video-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 14px 16px;
+      display: grid; grid-template-columns: 24px minmax(280px, 1.3fr) minmax(300px, 1.25fr) 230px;
+      gap: 16px; align-items: center; transition: border-color 0.15s, background 0.15s;
+    }
+    .video-card:hover { border-color: var(--border-strong); background: var(--card-hover); }
+    .video-card.selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.25); }
+    @media (max-width: 1120px) { .video-card { grid-template-columns: 24px 1fr; } }
+
+    .face-strip { display: flex; gap: 6px; margin-bottom: 8px; align-items: center; }
+    .avatar {
+      width: 56px; height: 56px; border-radius: 10px; object-fit: cover;
+      border: 1px solid var(--border-strong); background: #0f172a; cursor: zoom-in; flex-shrink: 0;
+    }
+    .avatar-sm { width: 42px; height: 42px; border-radius: 8px; }
+    .avatar-lg { width: 72px; height: 72px; border-radius: 12px; }
+    .avatar-placeholder {
+      width: 56px; height: 56px; border-radius: 10px; background: #0f172a;
+      border: 1px dashed var(--border-strong); display: grid; place-items: center;
+      color: var(--text-muted); font-size: 11px; text-align: center; flex-shrink: 0;
+    }
+    .avatar-sm.avatar-placeholder { width: 42px; height: 42px; font-size: 10px; }
+
+    .vid-title { font-size: 13.5px; font-weight: 600; color: var(--text); word-break: break-word; line-height: 1.4; }
+    .vid-meta { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-dim); }
+    .tag {
+      padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 600;
+      background: rgba(148, 163, 184, 0.12); color: var(--text-dim);
+    }
+    .tag-high { background: var(--green-soft); color: #86efac; }
+    .tag-medium { background: var(--amber-soft); color: #fcd34d; }
+    .tag-clustered { background: var(--purple-soft); color: #d8b4fe; }
+    .tag-none { background: rgba(100, 116, 139, 0.2); color: #94a3b8; }
+    .tag-unscanned { background: var(--accent-soft); color: #7dd3fc; }
+    .tag-err { background: var(--red-soft); color: #fca5a5; }
+
+    .candidates-col { display: flex; flex-direction: column; gap: 8px; }
+    .match-banner { font-size: 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .cand-list { display: flex; flex-wrap: wrap; gap: 8px; }
+    .cand-chip {
+      display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 5px;
+      border-radius: 10px; background: var(--bg-elev); border: 1px solid var(--border);
+      cursor: pointer; transition: all 0.15s; min-width: 145px;
+    }
+    .cand-chip:hover { border-color: var(--accent); background: rgba(56, 189, 248, 0.08); }
+    .cand-chip.chosen { border-color: var(--green); background: rgba(34, 197, 94, 0.12); }
+    .cand-info { display: flex; flex-direction: column; min-width: 0; }
+    .cand-name { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 125px; }
+    .cand-score { font-size: 11px; color: var(--text-dim); }
+    .cand-score.high { color: #86efac; font-weight: 700; }
+    .cand-score.med { color: #fcd34d; font-weight: 700; }
+
+    .target-col { display: flex; flex-direction: column; gap: 8px; }
+    .folder-input, .text-input, textarea.text-input {
+      width: 100%; background: var(--bg-elev); border: 1px solid var(--border-strong);
+      border-radius: 8px; padding: 8px 10px; color: var(--text); font-size: 13px; outline: none;
+      font-family: inherit;
+    }
+    .folder-input:focus, .text-input:focus { border-color: var(--accent); }
+    .target-actions { display: flex; gap: 6px; }
+
+    /* Photo Creator Panel */
+    .photo-box {
+      margin-top: 16px;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.08), rgba(168, 85, 247, 0.07));
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: var(--radius);
+      padding: 18px;
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 18px;
+      align-items: center;
+    }
+    @media (max-width: 900px) { .photo-box { grid-template-columns: 1fr; } }
+    .dropzone {
+      border: 2px dashed var(--border-strong);
+      border-radius: 12px;
+      padding: 18px;
+      text-align: center;
+      background: rgba(11, 15, 23, 0.5);
+      cursor: pointer;
+      transition: all 0.16s;
+    }
+    .dropzone.dragover { border-color: var(--accent); background: rgba(56, 189, 248, 0.12); }
+    .dropzone-thumbs { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
+    .dropzone-thumbs img { width: 54px; height: 54px; border-radius: 8px; object-fit: cover; border: 1px solid var(--accent); }
+
+    /* Download Panel */
+    .dl-panel {
+      margin-top: 16px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .dl-opts-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+    }
+    .field-label { display: block; font-size: 11.5px; color: var(--text-dim); margin-bottom: 4px; font-weight: 600; }
+    .probe-card {
+      background: var(--bg-elev);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      border-radius: 11px;
+      padding: 14px;
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .dl-task-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .dl-task-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 14px 16px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .dl-task-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+    /* Library */
+    .lib-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+    .search-input {
+      background: var(--card); border: 1px solid var(--border-strong); border-radius: 9px;
+      padding: 8px 12px; color: var(--text); font-size: 13px; width: 260px; outline: none;
+    }
+    .search-input:focus { border-color: var(--accent); }
+    .lib-grid { margin-top: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(295px, 1fr)); gap: 14px; }
+    .sim-panel {
+      margin-top: 14px;
+      background: linear-gradient(180deg, rgba(34, 197, 94, 0.08), var(--card) 60%);
+      border: 1px solid rgba(34, 197, 94, 0.4);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: none;
+    }
+    .sim-panel.visible { display: block; }
+    .sim-grid { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .sim-row {
+      background: rgba(11, 15, 23, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .sim-pair { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .sim-entity { display: flex; align-items: center; gap: 10px; min-width: 190px; }
+    .sim-vs {
+      padding: 4px 10px; border-radius: 99px; font-size: 12px; font-weight: 700;
+      background: var(--green-soft); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.35);
+    }
+    .sim-vs.med { background: var(--amber-soft); color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); }
+    .sim-vs.low { background: rgba(100, 116, 139, 0.2); color: #94a3b8; border-color: var(--border); }
+    .lib-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+    .lib-top { display: flex; gap: 12px; align-items: center; }
+    .lib-name { font-size: 14.5px; font-weight: 700; word-break: break-word; }
+    .lib-sub { font-size: 12px; color: var(--text-dim); margin-top: 3px; }
+    .lib-bottom { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+    select.role-select {
+      background: var(--bg-elev); color: var(--text); border: 1px solid var(--border-strong);
+      border-radius: 7px; padding: 6px 8px; font-size: 12.5px; outline: none; cursor: pointer;
+    }
+
+    /* History */
+    .history-list { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .history-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+    .history-card.undone { opacity: 0.6; }
+    .history-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+    .history-ops {
+      display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--text-dim);
+      max-height: 220px; overflow-y: auto; padding: 10px; background: var(--bg-elev);
+      border-radius: 9px; border: 1px solid var(--border);
+    }
+    .op-arrow { color: var(--accent); margin: 0 6px; font-weight: 700; }
+
+    .float-bar {
+      position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 50;
+      background: rgba(17, 24, 39, 0.94); backdrop-filter: blur(16px);
+      border: 1px solid var(--border-strong); border-radius: 16px; padding: 10px 18px;
+      display: flex; align-items: center; gap: 14px; box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+    }
+    .float-bar.hidden { display: none; }
+
+    .empty-state {
+      text-align: center; padding: 52px 24px; background: var(--card);
+      border: 1px dashed var(--border-strong); border-radius: var(--radius);
+      margin-top: 16px; color: var(--text-dim);
+    }
+    .empty-state h3 { color: var(--text); margin-bottom: 6px; font-size: 16px; }
+
+    .avatar-wrap {
+      position: relative;
+      display: inline-flex;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .avatar-count {
+      position: absolute;
+      right: 3px;
+      bottom: 3px;
+      background: rgba(11, 15, 23, 0.86);
+      color: #e0f2fe;
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1;
+      padding: 2px 5px;
+      border-radius: 6px;
+      pointer-events: none;
+    }
+    .avatar-wrap:hover .avatar { border-color: var(--accent); transform: scale(1.03); transition: transform 0.14s; }
+    .cat-tag {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: rgba(99, 102, 241, 0.18);
+      color: #c7d2fe;
+      border: 1px solid rgba(129, 140, 248, 0.35);
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+    .gallery-backdrop {
+      position: fixed; inset: 0; background: rgba(5, 9, 16, 0.82);
+      backdrop-filter: blur(8px);
+      display: none; place-items: center; z-index: 95; padding: 20px;
+    }
+    .gallery-backdrop.open { display: grid; }
+    .gallery-card {
+      background: var(--card);
+      border: 1px solid var(--border-strong);
+      border-radius: 18px;
+      padding: 20px 22px;
+      max-width: 780px;
+      width: 100%;
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65);
+    }
+    .gallery-head {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px;
+    }
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+    }
+    .gallery-item {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 6px;
+      text-align: center;
+    }
+    .gallery-item img {
+      width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 8px; display: block;
+    }
+    .gallery-item span {
+      display: block; margin-top: 6px; font-size: 11.5px; color: var(--text-dim);
+    }
+
+    .toast-wrap { position: fixed; top: 74px; right: 22px; z-index: 100; display: flex; flex-direction: column; gap: 8px; }
+    .toast {
+      background: #1e293b; border: 1px solid var(--border-strong); color: var(--text);
+      padding: 10px 16px; border-radius: 10px; font-size: 13px; box-shadow: var(--shadow);
+      animation: fadeIn 0.2s ease; max-width: 380px;
+    }
+    .toast.ok { border-color: var(--green); }
+    .toast.err { border-color: var(--red); color: #fecaca; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+    .view-panel { display: none; }
+    .view-panel.active { display: block; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-icon">FC</div>
+        <div>
+          <h1>FaceCast 识面 <span class="os-pill" id="osPill">本地版</span></h1>
+          <p>纯本地 InsightFace 人脸识别 · 照片建库 · 零预设聚类 · 二级分类 · 智能下载</p>
+        </div>
+      </div>
+
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="workspace">
+          待分类工作台 <span class="badge-num" id="tabBadgeWorkspace">0</span>
+        </button>
+        <button class="tab-btn" data-tab="library">
+          演员特征库 <span class="badge-num" id="tabBadgeLibrary">0</span>
+        </button>
+        <button class="tab-btn" data-tab="download">
+          链接下载归类 <span class="badge-num" id="tabBadgeDownload">0</span>
+        </button>
+        <button class="tab-btn" data-tab="history">
+          移动历史 / 撤销 <span class="badge-num" id="tabBadgeHistory">0</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Control bar -->
+    <section class="control-bar">
+      <div class="path-group">
+        <span>影片根目录</span>
+        <input id="rootDirInput" class="path-input" list="recentDirsDatalist" placeholder="点击「浏览」选择目录或直接粘贴路径..." value="" />
+        <button class="btn btn-sm" id="btnPickDir" title="打开系统文件夹选择框">📂 浏览</button>
+        <button class="btn btn-sm" id="btnLoadDir">加载</button>
+        <button class="btn btn-sm btn-ghost" id="btnRevealRoot">打开目录</button>
+      </div>
+
+      <div class="scope-checks">
+        <label><input type="checkbox" id="chkRoot" checked /> 根目录新片</label>
+        <label><input type="checkbox" id="chkUnclassified" checked /> _未分类-* 目录</label>
+      </div>
+
+      <button class="btn btn-primary" id="btnAnalyze">⚡ 增量人脸识别</button>
+      <button class="btn btn-purple" id="btnFullCluster" title="哪怕没有任何预设演员文件夹，也按人脸自动把所有影片分成人物组">🧩 零预设全量聚类</button>
+      <button class="btn" id="btnRebuildRefs" title="重新从所有演员文件夹抽帧更新人脸库">🔄 重建库</button>
+    </section>
+
+    <!-- Live Job Progress -->
+    <section class="progress-box" id="progressBox">
+      <div class="progress-head">
+        <div class="progress-msg" id="progressMsg">准备中...</div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span id="progressCount" style="color:var(--text-dim);font-variant-numeric:tabular-nums;"></span>
+          <button class="btn btn-sm btn-danger" id="btnCancelJob">取消任务</button>
+        </div>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+    </section>
+
+    <!-- TAB 1: WORKSPACE -->
+    <section id="panel-workspace" class="view-panel active">
+      <div class="filter-row">
+        <div class="pills" id="filterPills"></div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button class="btn btn-sm" id="btnToggleClusterMode">聚类视图：仅未匹配</button>
+          <button class="btn btn-sm" id="btnSelectHigh">✓ 全选高置信度</button>
+          <button class="btn btn-sm btn-ghost" id="btnClearSelect">取消全选</button>
+        </div>
+      </div>
+
+      <!-- Cluster Groups -->
+      <div id="clusterSection" style="display:none;">
+        <div class="section-title">
+          <span style="display:flex;align-items:center;gap:8px;">
+            <span class="dot dot-purple"></span>
+            <span id="clusterSectionLabel">人脸聚类分组（看头像给整组起一次名，一键建目录归类）</span>
+          </span>
+        </div>
+        <div class="cluster-grid" id="clusterGrid"></div>
+      </div>
+
+      <!-- Video Cards -->
+      <div class="section-title" id="videoListTitle">待分类影片列表</div>
+      <div class="video-list" id="videoList"></div>
+    </section>
+
+    <!-- TAB 2: LIBRARY (+ PHOTO UPLOAD CREATOR) -->
+    <section id="panel-library" class="view-panel">
+      <div class="photo-box">
+        <div>
+          <div style="font-size:15px;font-weight:700;margin-bottom:4px;">📷 拖入 1 张照片快速新建 / 补充演员特征</div>
+          <p style="font-size:12.5px;color:var(--text-dim);margin-bottom:12px;">
+            不需要提前找视频！拖入 1–5 张清晰正脸照并输入名字，立刻建好该演员的特征档案（存在目录隐藏子文件夹 <code>.face_refs/</code> 中），之后新下载的无名影片自动匹配归类。
+          </p>
+          <div style="display:grid;grid-template-columns:1fr 120px auto;gap:8px;align-items:center;">
+            <input id="photoFolderName" class="text-input" list="performerDatalist" placeholder="人物名或二级路径（如 Creator A 或 分类/Creator A）" />
+            <select id="photoRole" class="role-select" style="height:36px;">
+              <option value="female">女演员</option>
+              <option value="dual">双女主</option>
+              <option value="male">男演员/频道</option>
+            </select>
+            <button class="btn btn-primary" id="btnUploadPhotos">建库提取</button>
+          </div>
+        </div>
+
+        <div class="dropzone" id="photoDropzone">
+          <input type="file" id="photoFileInput" accept="image/*" multiple style="display:none;" />
+          <div style="font-size:13px;font-weight:600;color:#bae6fd;">点击选择或拖拽人脸照片到这里</div>
+          <div style="font-size:11.5px;color:var(--text-muted);margin-top:4px;">支持 JPG / PNG / WebP（建议 1–5 张清晰正脸）</div>
+          <div class="dropzone-thumbs" id="photoThumbs"></div>
+        </div>
+      </div>
+
+      <div class="lib-toolbar">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+          <input id="libSearch" class="search-input" placeholder="搜索演员或二级分类..." />
+          <span id="libStatsText" style="font-size:12.5px;color:var(--text-dim);"></span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-sm btn-success" id="btnFindSimilarLib">🔍 库内查相似 / 合并目录</button>
+          <button class="btn btn-sm btn-primary" id="btnIndexMissingRefs">⚡ 补全未建库演员特征</button>
+        </div>
+      </div>
+
+      <!-- 2-level Category Pills (shown when 2-level categories exist) -->
+      <div class="pills" id="libCategoryPills" style="margin-top:12px;display:none;"></div>
+
+      <!-- Similar Folders Panel -->
+      <div class="sim-panel" id="simPanel">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:700;font-size:14px;" id="simPanelTitle">🔍 疑似同一演员目录（可一键合并）</div>
+            <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">合并会把源目录中的影片、字幕与参考照全部移入目标目录（保留撤销记录），并自动清理空目录。</div>
+          </div>
+          <button class="btn btn-sm btn-ghost" onclick="$('simPanel').classList.remove('visible')">收起</button>
+        </div>
+        <div class="sim-grid" id="simGrid"></div>
+      </div>
+
+      <div class="lib-grid" id="libGrid"></div>
+    </section>
+
+    <!-- TAB 3: LINK DOWNLOADER (YT-DLP) -->
+    <section id="panel-download" class="view-panel">
+      <div class="dl-panel">
+        <div>
+          <div style="font-size:15px;font-weight:700;margin-bottom:4px;">🔗 粘贴链接直接下载并按原站演员名自动归类（yt-dlp）</div>
+          <p style="font-size:12.5px;color:var(--text-dim);">
+            从源头解决浏览器插件下载丢失演员名、变成机翻中文标题的问题：下载前自动读取原站 <code>cast / uploader / channel</code> 元数据，直接下载到对应演员文件夹中。
+          </p>
+        </div>
+
+        <div>
+          <label class="field-label">视频链接（支持每行粘贴一个链接，多任务并发 + 多线程分片加速下载）</label>
+          <textarea id="dlUrlsInput" class="text-input" rows="4" placeholder="https://example.com/video/123456&#10;https://example.com/video/789012"></textarea>
+        </div>
+
+        <div class="dl-opts-row">
+          <div>
+            <label class="field-label">指定目标文件夹（留空 = 自动读取原站人物/频道名）</label>
+            <input id="dlTargetFolder" class="text-input" list="performerDatalist" placeholder="留空自动识别，或手动指定目录（支持 分类/人物）..." />
+          </div>
+          <div>
+            <label class="field-label">本地代理（可选，例如 Clash / v2ray）</label>
+            <input id="dlProxy" class="text-input" placeholder="例如 http://127.0.0.1:7890" />
+          </div>
+          <div>
+            <label class="field-label">读取浏览器 Cookies（可选）</label>
+            <select id="dlCookiesBrowser" class="role-select" style="width:100%;height:37px;">
+              <option value="">不使用浏览器 Cookies</option>
+              <option value="chrome">Google Chrome</option>
+              <option value="edge">Microsoft Edge</option>
+              <option value="safari">Safari (macOS)</option>
+              <option value="firefox">Firefox</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">并发任务数 × 单片分片线程</label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+              <select id="dlConcurrency" class="role-select" style="width:100%;height:37px;">
+                <option value="1">1 个并行</option>
+                <option value="2">2 个并行</option>
+                <option value="3" selected>3 个并行</option>
+                <option value="4">4 个并行</option>
+              </select>
+              <select id="dlFragThreads" class="role-select" style="width:100%;height:37px;">
+                <option value="4">4 线程/片</option>
+                <option value="8" selected>8 线程/片</option>
+                <option value="12">12 线程/片</option>
+                <option value="16">16 线程/片</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+          <button class="btn" id="btnProbeUrl">🔍 解析首条元数据预览</button>
+          <button class="btn btn-primary" id="btnStartDownload">⬇ 加入下载队列并自动归类</button>
+          <button class="btn btn-ghost" id="btnClearFinishedDl" style="margin-left:auto;">清理已完成记录</button>
+        </div>
+
+        <div id="probeResultWrap" style="display:none;"></div>
+      </div>
+
+      <div class="section-title">下载队列与进度</div>
+      <div class="dl-task-list" id="dlTaskList"></div>
+    </section>
+
+    <!-- TAB 4: HISTORY -->
+    <section id="panel-history" class="view-panel">
+      <div class="section-title">文件移动记录（支持一键无损撤回原位置）</div>
+      <div class="history-list" id="historyList"></div>
+    </section>
+  </main>
+
+  <div class="float-bar hidden" id="floatBar">
+    <span style="font-size:13px;font-weight:600;">已选 <strong id="selectedCount" style="color:var(--accent);">0</strong> 部影片</span>
+    <button class="btn btn-sm btn-ghost" id="btnFloatClear">清空</button>
+    <button class="btn btn-success" id="btnBatchMove">📦 一键归类移动所选影片</button>
+  </div>
+
+  <datalist id="performerDatalist"></datalist>
+  <datalist id="recentDirsDatalist"></datalist>
+
+  <!-- Face Gallery Modal -->
+  <div class="gallery-backdrop" id="galleryModal" onclick="if(event.target===this) closeGallery()">
+    <div class="gallery-card">
+      <div class="gallery-head">
+        <div>
+          <div style="font-size:15px;font-weight:700;" id="galleryTitle">参考人脸</div>
+          <div style="font-size:12px;color:var(--text-dim);margin-top:2px;" id="gallerySub"></div>
+        </div>
+        <button class="btn btn-sm btn-ghost" onclick="closeGallery()">关闭 (ESC)</button>
+      </div>
+      <div class="gallery-grid" id="galleryGrid"></div>
+    </div>
+  </div>
+
+  <div class="toast-wrap" id="toastWrap"></div>
+
+  <script>
+    const state = {
+      rootDir: "",
+      platform: { os: "本地", file_manager: "文件夹" },
+      scanData: null,
+      libraryData: [],
+      libraryCategories: [],
+      libCategoryFilter: "__all__",
+      historyData: [],
+      dlTasks: [],
+      filter: "all",
+      clusterMode: "unmatched", // unmatched | all
+      selected: new Map(),
+      targetInputs: new Map(),
+      photoFiles: [],
+      pollTimer: null,
+      dlPollTimer: null,
+      activeTab: "workspace",
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function esc(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function jsStr(str) {
+      return esc(str).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    }
+
+    function toast(msg, type = "ok") {
+      const el = document.createElement("div");
+      el.className = `toast ${type}`;
+      el.textContent = msg;
+      $("toastWrap").appendChild(el);
+      setTimeout(() => el.remove(), 3600);
+    }
+
+    async function api(url, opts = {}) {
+      const headers = opts.body instanceof FormData ? {} : { "Content-Type": "application/json" };
+      const res = await fetch(url, { headers, ...opts });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `请求失败 (${res.status})`);
+      return data;
+    }
+
+    const galleryRegistry = new Map();
+    let gallerySeq = 0;
+
+    function renderSingleAvatar(avatars, title, sizeCls = "", emptyText = "无图", stopProp = false) {
+      const list = (avatars || []).filter(Boolean);
+      if (!list.length) {
+        return `<div class="avatar ${sizeCls} avatar-placeholder">${emptyText}</div>`;
+      }
+      const key = "g_" + (++gallerySeq);
+      galleryRegistry.set(key, { title, avatars: list });
+      const stop = stopProp ? "event.stopPropagation();" : "";
+      const badge = list.length > 1 ? `<span class="avatar-count">×${list.length}</span>` : "";
+      return `
+        <span class="avatar-wrap" onclick="${stop}openGalleryByKey('${key}')" title="点击查看全部 ${list.length} 张参考人脸">
+          <img class="avatar ${sizeCls}" src="/avatars/${encodeURIComponent(list[0])}" />
+          ${badge}
+        </span>`;
+    }
+
+    function openGalleryByKey(key) {
+      const entry = galleryRegistry.get(key);
+      if (!entry || !entry.avatars.length) return;
+      $("galleryTitle").textContent = entry.title || "参考人脸";
+      $("gallerySub").textContent = `共提取 ${entry.avatars.length} 张多角度参考人脸（点击空白处或按 ESC 关闭）`;
+      $("galleryGrid").innerHTML = entry.avatars
+        .map((a, idx) => `
+          <div class="gallery-item">
+            <img src="/avatars/${encodeURIComponent(a)}" />
+            <span>${idx === 0 ? "主参考图" : `参考视角 #${idx + 1}`}</span>
+          </div>`)
+        .join("");
+      $("galleryModal").classList.add("open");
+    }
+
+    function closeGallery() {
+      $("galleryModal").classList.remove("open");
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeGallery();
+    });
+
+    // ---------------- Tabs ----------------
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tab = btn.dataset.tab;
+        state.activeTab = tab;
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        document.querySelectorAll(".view-panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${tab}`));
+        if (tab === "library") { loadLibrary(); loadSimilarFolders(null, true); }
+        if (tab === "history") loadHistory();
+        if (tab === "download") loadDownloadTasks();
+        updateFloatBar();
+      });
+    });
+
+    // ---------------- Init ----------------
+    async function init() {
+      try {
+        const cfg = await api("/api/config");
+        if (cfg.platform) {
+          state.platform = cfg.platform;
+          $("osPill").textContent = cfg.platform.os;
+          $("btnRevealRoot").textContent = cfg.platform.file_manager;
+        }
+        if (cfg.root_dir) {
+          state.rootDir = cfg.root_dir;
+          $("rootDirInput").value = cfg.root_dir;
+        }
+        if (cfg.recent_dirs) {
+          $("recentDirsDatalist").innerHTML = cfg.recent_dirs.map((d) => `<option value="${esc(d)}"></option>`).join("");
+        }
+        if (cfg.download_proxy) $("dlProxy").value = cfg.download_proxy;
+        if (cfg.download_cookies_browser) $("dlCookiesBrowser").value = cfg.download_cookies_browser;
+        if (cfg.download_concurrency) $("dlConcurrency").value = String(cfg.download_concurrency);
+        if (cfg.download_fragment_threads) $("dlFragThreads").value = String(cfg.download_fragment_threads);
+      } catch (e) {}
+      await Promise.all([loadScan(), loadLibrary(), loadHistory(), loadDownloadTasks()]);
+      checkJobStatus();
+    }
+
+    async function loadScan() {
+      state.rootDir = $("rootDirInput").value.trim();
+      const incRoot = $("chkRoot").checked;
+      const incUn = $("chkUnclassified").checked;
+      try {
+        const data = await api(
+          `/api/scan?root_dir=${encodeURIComponent(state.rootDir)}&include_root=${incRoot}&include_unclassified=${incUn}&cluster_mode=${state.clusterMode}`
+        );
+        state.scanData = data;
+        $("tabBadgeWorkspace").textContent = data.stats.total;
+        updateDatalist(data.performer_dirs);
+
+        const validIds = new Set(data.items.map((x) => x.id));
+        for (const k of Array.from(state.selected.keys())) {
+          if (!validIds.has(k)) state.selected.delete(k);
+        }
+        for (const item of data.items) {
+          if (!state.targetInputs.has(item.id) || !state.targetInputs.get(item.id)) {
+            state.targetInputs.set(item.id, item.recommended_folder || "");
+          }
+          if (item.confidence === "high" && item.recommended_folder && !state.selected.has(item.id)) {
+            state.selected.set(item.id, { src: item.path, target_folder: state.targetInputs.get(item.id) });
+          }
+        }
+        $("btnToggleClusterMode").textContent = state.clusterMode === "all" ? "聚类视图：全量按人分组 ✓" : "聚类视图：仅未匹配";
+        renderWorkspace();
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    async function loadLibrary() {
+      try {
+        const data = await api(`/api/library?root_dir=${encodeURIComponent(state.rootDir)}`);
+        state.libraryData = data.folders || [];
+        state.libraryCategories = data.categories || [];
+        $("tabBadgeLibrary").textContent = state.libraryData.length;
+        renderLibrary();
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    async function loadHistory() {
+      try {
+        const data = await api("/api/history");
+        state.historyData = data.batches || [];
+        $("tabBadgeHistory").textContent = state.historyData.filter((b) => !b.undone).length;
+        renderHistory();
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    function updateDatalist(dirs) {
+      $("performerDatalist").innerHTML = (dirs || [])
+        .map((d) => `<option value="${esc(d)}"></option>`)
+        .join("");
+    }
+
+    // ---------------- Render Workspace ----------------
+    function renderWorkspace() {
+      const data = state.scanData;
+      if (!data) return;
+      const s = data.stats;
+      const fmLabel = state.platform.file_manager || "目录";
+
+      const pillsDef = [
+        { key: "all", label: "全部", count: s.total, dot: "" },
+        { key: "high", label: "高置信度", count: s.high, dot: "dot-green" },
+        { key: "medium", label: "疑似待复核", count: s.medium, dot: "dot-amber" },
+        { key: "clustered", label: "同人聚类", count: s.clustered, dot: "dot-purple" },
+        { key: "none", label: "未匹配", count: s.none, dot: "dot-gray" },
+        { key: "unscanned", label: "未扫人脸", count: s.unscanned, dot: "dot-blue" },
+      ];
+      $("filterPills").innerHTML = pillsDef
+        .map(
+          (p) => `
+          <button class="pill ${state.filter === p.key ? "active" : ""}" onclick="setFilter('${p.key}')">
+            ${p.dot ? `<span class="dot ${p.dot}"></span>` : ""}
+            ${p.label} <span style="opacity:0.75;">(${p.count})</span>
+          </button>`
+        )
+        .join("");
+
+      const groups = data.cluster_groups || [];
+      if (groups.length > 0 && (state.filter === "all" || state.filter === "clustered")) {
+        $("clusterSection").style.display = "block";
+        $("clusterSectionLabel").textContent =
+          state.clusterMode === "all"
+            ? `全量人脸聚类分组（共 ${groups.length} 组 · 无需预先建目录，看头像给每组命名即可一键建文件夹归类）`
+            : `未匹配影片 · 同人聚类分组（共 ${groups.length} 组 · 可整组一键命名归类）`;
+
+        $("clusterGrid").innerHTML = groups
+          .map((g) => {
+            const avs = renderSingleAvatar(g.avatars, g.label, "", "无人脸");
+            const membersHtml = g.members
+              .map(
+                (m) => `
+                <div class="cluster-member-row">
+                  <span class="cluster-member-name" title="${esc(m.filename)}">• ${esc(m.filename)}</span>
+                  <div style="display:flex;gap:4px;flex-shrink:0;">
+                    <button class="btn btn-sm btn-ghost" onclick="osAction('open', '${jsStr(m.path)}')">播放</button>
+                    <button class="btn btn-sm btn-ghost" onclick="osAction('reveal', '${jsStr(m.path)}')">${esc(fmLabel)}</button>
+                  </div>
+                </div>`
+              )
+              .join("");
+
+            return `
+              <div class="cluster-card">
+                <div class="cluster-header">
+                  <div>
+                    <div style="font-weight:700;font-size:14px;">
+                      ${esc(g.label)}
+                      ${g.is_solo ? `<span class="tag tag-none">单部独立人物</span>` : `<span class="tag tag-clustered">组内相似度 ${Math.round(g.avg_sim * 100)}%</span>`}
+                    </div>
+                    <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">共 ${g.members.length} 部影片</div>
+                  </div>
+                  <div class="cluster-avatars">${avs}</div>
+                </div>
+                <div class="cluster-members">${membersHtml}</div>
+                <div class="cluster-action">
+                  <input class="folder-input" list="performerDatalist" id="clusterInput_${g.group_id}" value="${esc(g.suggested_name)}" placeholder="输入新演员名或选择已有演员..." />
+                  <button class="btn btn-primary" onclick="moveClusterGroup('${g.group_id}')">整组归类</button>
+                </div>
+              </div>`;
+          })
+          .join("");
+      } else {
+        $("clusterSection").style.display = "none";
+      }
+
+      const filtered = data.items.filter((it) => state.filter === "all" || it.confidence === state.filter);
+      $("videoListTitle").textContent = `待分类影片（显示 ${filtered.length} / 共 ${s.total} 部 · 演员特征库已建 ${s.indexed_refs_count}/${s.performer_dirs_count}）`;
+
+      if (filtered.length === 0) {
+        $("videoList").innerHTML = `
+          <div class="empty-state">
+            <h3>${s.total === 0 ? "当前范围没有待分类影片" : "该筛选条件下没有影片"}</h3>
+            <p>${s.total === 0 ? "可前往「链接下载归类」直接下载带演员名的影片，或把新片放入根目录后点击「增量人脸识别」。" : "切换其他筛选标签查看。"}</p>
+          </div>`;
+        updateFloatBar();
+        return;
+      }
+
+      $("videoList").innerHTML = filtered
+        .map((it) => {
+          const isSel = state.selected.has(it.id);
+          const curTarget = state.targetInputs.get(it.id) || "";
+          const avHtml = renderSingleAvatar(
+            it.avatars,
+            it.filename,
+            "",
+            it.has_face_data ? "未检出<br>清晰脸" : "尚未<br>扫人脸"
+          );
+
+          const confBadgeMap = {
+            high: ["tag-high", "高置信"],
+            medium: ["tag-medium", "疑似复核"],
+            clustered: ["tag-clustered", "同人聚类"],
+            none: ["tag-none", "库外未匹配"],
+            unscanned: ["tag-unscanned", "待人脸扫描"],
+          };
+          const [badgeCls, badgeLabel] = confBadgeMap[it.confidence] || ["tag-none", it.confidence];
+
+          const candHtml = (it.top_candidates || []).length
+            ? it.top_candidates
+                .map((c) => {
+                  const pct = Math.round(c.centroid_sim * 100);
+                  const chosen = curTarget === c.folder;
+                  const scoreCls = c.by_filename || pct >= 52 ? "high" : pct >= 40 ? "med" : "";
+                  const scoreText = c.by_filename ? "片名直接命中" : `相似度 ${pct}%${c.role === "male" ? " · 男主" : ""}`;
+                  const refList = (c.ref_avatars && c.ref_avatars.length) ? c.ref_avatars : (c.ref_avatar ? [c.ref_avatar] : []);
+                  const refAv = renderSingleAvatar(refList, c.folder, "avatar-sm", "无图", true);
+                  return `
+                    <div class="cand-chip ${chosen ? "chosen" : ""}" onclick="pickCandidate('${it.id}', '${jsStr(c.folder)}')">
+                      ${refAv}
+                      <div class="cand-info">
+                        <span class="cand-name" title="${esc(c.folder)}">${esc(c.folder)}</span>
+                        <span class="cand-score ${scoreCls}">${scoreText}</span>
+                      </div>
+                    </div>`;
+                })
+                .join("")
+            : `<span style="font-size:12px;color:var(--text-muted);">${it.has_face_data ? "未在现有演员库找到相似人脸（可在右侧直接输入新演员名建文件夹）" : "点击上方「增量人脸识别」或「零预设全量聚类」开始分析"}</span>`;
+
+          const hintHtml = it.filename_hint && !it.recommended_folder
+            ? `<span class="tag" style="color:#7dd3fc;">片名线索: ${esc(it.filename_hint)}</span>`
+            : "";
+          const compHtml = it.companions.length ? `<span class="tag">+${it.companions.length} 字幕随移</span>` : "";
+          const faceCountHtml = it.has_face_data ? `<span>检出人脸: 女${it.female_faces} / 男${it.male_faces}</span>` : "";
+
+          return `
+            <div class="video-card ${isSel ? "selected" : ""}" id="card_${it.id}">
+              <div>
+                <input type="checkbox" ${isSel ? "checked" : ""} onchange="toggleSelect('${it.id}', this.checked)" />
+              </div>
+
+              <div>
+                <div class="face-strip">${avHtml}</div>
+                <div class="vid-title">${esc(it.filename)}</div>
+                <div class="vid-meta">
+                  <span class="tag">${esc(it.bucket)}</span>
+                  <span>${it.size_mb} MB</span>
+                  ${faceCountHtml}
+                  ${compHtml}
+                  ${hintHtml}
+                  <button class="btn btn-sm btn-ghost" style="padding:2px 8px;" onclick="osAction('open', '${jsStr(it.path)}')">▶ 播放</button>
+                  <button class="btn btn-sm btn-ghost" style="padding:2px 8px;" onclick="osAction('reveal', '${jsStr(it.path)}')">📂 ${esc(fmLabel)}</button>
+                </div>
+              </div>
+
+              <div class="candidates-col">
+                <div class="match-banner">
+                  <span class="tag ${badgeCls}">${badgeLabel}</span>
+                  <span style="color:var(--text-dim);">${esc(it.match_source || "等待人工选择或识别")}</span>
+                </div>
+                <div class="cand-list">${candHtml}</div>
+              </div>
+
+              <div class="target-col">
+                <input
+                  class="folder-input"
+                  list="performerDatalist"
+                  id="input_${it.id}"
+                  value="${esc(curTarget)}"
+                  placeholder="演员名或 分类/演员名..."
+                  oninput="onTargetInput('${it.id}', this.value)"
+                />
+                <div class="target-actions">
+                  <button class="btn btn-sm btn-success" style="flex:1;" onclick="moveSingle('${it.id}')">移动归类</button>
+                </div>
+              </div>
+            </div>`;
+        })
+        .join("");
+
+      updateFloatBar();
+    }
+
+    function setFilter(f) { state.filter = f; renderWorkspace(); }
+
+    function toggleSelect(id, checked) {
+      const item = state.scanData?.items.find((x) => x.id === id);
+      if (!item) return;
+      if (checked) {
+        const tf = ($("input_" + id)?.value || state.targetInputs.get(id) || "").trim();
+        state.selected.set(id, { src: item.path, target_folder: tf });
+      } else {
+        state.selected.delete(id);
+      }
+      $("card_" + id)?.classList.toggle("selected", checked);
+      updateFloatBar();
+    }
+
+    function pickCandidate(id, folder) {
+      state.targetInputs.set(id, folder);
+      const item = state.scanData?.items.find((x) => x.id === id);
+      if (item) state.selected.set(id, { src: item.path, target_folder: folder });
+      renderWorkspace();
+    }
+
+    function onTargetInput(id, val) {
+      state.targetInputs.set(id, val);
+      const item = state.scanData?.items.find((x) => x.id === id);
+      if (!item) return;
+      if (val.trim()) {
+        state.selected.set(id, { src: item.path, target_folder: val.trim() });
+        const card = $("card_" + id);
+        if (card) {
+          card.classList.add("selected");
+          const chk = card.querySelector('input[type="checkbox"]');
+          if (chk) chk.checked = true;
+        }
+      } else {
+        state.selected.delete(id);
+      }
+      updateFloatBar();
+    }
+
+    function updateFloatBar() {
+      const count = state.selected.size;
+      $("selectedCount").textContent = count;
+      $("floatBar").classList.toggle("hidden", state.activeTab !== "workspace" || count === 0);
+    }
+
+    async function moveSingle(id) {
+      const item = state.scanData?.items.find((x) => x.id === id);
+      const tf = ($("input_" + id)?.value || state.targetInputs.get(id) || "").trim();
+      if (!item) return;
+      if (!tf) { toast("请先选择或输入目标演员文件夹名称", "err"); $("input_" + id)?.focus(); return; }
+      await doMove([{ src: item.path, target_folder: tf }]);
+    }
+
+    async function moveClusterGroup(gid) {
+      const group = (state.scanData?.cluster_groups || []).find((g) => g.group_id === gid);
+      const tf = ($("clusterInput_" + gid)?.value || "").trim();
+      if (!group) return;
+      if (!tf) { toast("请输入该组的目标演员名称", "err"); return; }
+      await doMove(group.members.map((m) => ({ src: m.path, target_folder: tf })));
+    }
+
+    async function doMove(items) {
+      try {
+        const res = await api("/api/move", {
+          method: "POST",
+          body: JSON.stringify({ root_dir: state.rootDir, items }),
+        });
+        toast(`成功移动 ${res.moved_count} 部影片${res.created_dirs?.length ? "（新建目录: " + res.created_dirs.join(", ") + "）" : ""}`);
+        state.selected.clear();
+        await Promise.all([loadScan(), loadLibrary(), loadHistory()]);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    // ---------------- Photo Upload Creator ----------------
+    function handleSelectedPhotos(fileList) {
+      const arr = Array.from(fileList || []).filter((f) => f.type.startsWith("image/")).slice(0, 8);
+      if (!arr.length) { toast("请选择图片文件（JPG / PNG / WebP）", "err"); return; }
+      state.photoFiles = arr;
+      $("photoThumbs").innerHTML = arr
+        .map((f) => `<img src="${URL.createObjectURL(f)}" title="${esc(f.name)}" />`)
+        .join("");
+    }
+
+    const dz = $("photoDropzone");
+    dz.addEventListener("click", () => $("photoFileInput").click());
+    $("photoFileInput").addEventListener("change", (e) => handleSelectedPhotos(e.target.files));
+    dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
+    dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+    dz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dz.classList.remove("dragover");
+      handleSelectedPhotos(e.dataTransfer.files);
+    });
+
+    $("btnUploadPhotos").addEventListener("click", async () => {
+      const folderName = $("photoFolderName").value.trim();
+      const role = $("photoRole").value;
+      if (!folderName) { toast("请输入演员文件夹名称", "err"); $("photoFolderName").focus(); return; }
+      if (!state.photoFiles.length) { toast("请先选择或拖入至少 1 张照片", "err"); return; }
+
+      const fd = new FormData();
+      fd.append("root_dir", state.rootDir);
+      fd.append("folder_name", folderName);
+      fd.append("role", role);
+      state.photoFiles.forEach((f) => fd.append("files", f));
+
+      const btn = $("btnUploadPhotos");
+      btn.disabled = true;
+      btn.textContent = "提取中...";
+      try {
+        const res = await api("/api/library/create-from-photos", { method: "POST", body: fd });
+        toast(`已建立「${res.folder}」人脸特征（检出 ${res.faces_detected} 张人脸）`);
+        state.photoFiles = [];
+        $("photoThumbs").innerHTML = "";
+        $("photoFolderName").value = "";
+        $("photoFileInput").value = "";
+        await Promise.all([loadLibrary(), loadScan()]);
+        if (res.similar_folders && res.similar_folders.length) {
+          renderSimilarPanel(res.similar_folders, `已为「${res.folder}」自动比对全库，Top-${res.similar_folders.length} 最相似已有目录：`);
+        }
+      } catch (e) {
+        toast(e.message, "err");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "建库提取";
+      }
+    });
+
+    // ---------------- Render Library ----------------
+    function setLibCategory(cat) {
+      state.libCategoryFilter = cat;
+      renderLibrary();
+    }
+
+    function renderLibrary() {
+      const kw = ($("libSearch")?.value || "").trim().toLowerCase();
+      const all = state.libraryData || [];
+      const cats = state.libraryCategories || [];
+      const indexedCount = all.filter((x) => x.indexed).length;
+      const fmLabel = state.platform.file_manager || "目录";
+      const catSummary = cats.length ? ` · 含 ${cats.length} 个二级分类` : "";
+      $("libStatsText").textContent = `共 ${all.length} 个演员目录 · 已建人脸缓存 ${indexedCount} 个${catSummary}`;
+
+      // Render 2-level category pills if any category exists
+      const catPillsEl = $("libCategoryPills");
+      if (cats.length > 0) {
+        catPillsEl.style.display = "flex";
+        const rootLevelCount = all.filter((x) => !x.category).length;
+        const pills = [
+          { key: "__all__", label: `全部 (${all.length})` },
+          ...(rootLevelCount > 0 ? [{ key: "__root__", label: `一级目录 (${rootLevelCount})` }] : []),
+          ...cats.map((c) => ({ key: c, label: `📁 ${c} (${all.filter((x) => x.category === c).length})` })),
+        ];
+        catPillsEl.innerHTML = pills
+          .map((p) => `<button class="pill ${state.libCategoryFilter === p.key ? "active" : ""}" onclick="setLibCategory('${jsStr(p.key)}')">${esc(p.label)}</button>`)
+          .join("");
+      } else {
+        catPillsEl.style.display = "none";
+        state.libCategoryFilter = "__all__";
+      }
+
+      const filtered = all.filter((x) => {
+        if (state.libCategoryFilter === "__root__" && x.category) return false;
+        if (state.libCategoryFilter !== "__all__" && state.libCategoryFilter !== "__root__" && x.category !== state.libCategoryFilter) return false;
+        if (kw && !x.folder.toLowerCase().includes(kw)) return false;
+        return true;
+      });
+      if (!filtered.length) {
+        $("libGrid").innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><h3>暂无匹配的演员目录</h3><p>可以在上方直接拖入照片新建演员特征（支持 <code>分类/演员名</code> 二级路径）。</p></div>`;
+        return;
+      }
+
+      $("libGrid").innerHTML = filtered
+        .map((f) => {
+          const avHtml = renderSingleAvatar(f.avatars, f.folder, "avatar-lg", "未建库");
+
+          const statusTag = f.indexed
+            ? `<span class="tag tag-high">已缓存 · ${f.total_faces} 脸</span>`
+            : f.stale
+            ? `<span class="tag tag-medium">目录已更新</span>`
+            : `<span class="tag tag-none">未提取特征</span>`;
+
+          const photoTag = f.photo_count > 0 ? ` · ${f.photo_count} 张参考照` : "";
+          const catBadge = f.category ? `<span class="cat-tag">${esc(f.category)}</span>` : "";
+
+          return `
+            <div class="lib-card">
+              <div class="lib-top">
+                <div style="display:flex;gap:6px;flex-shrink:0;">${avHtml}</div>
+                <div style="min-width:0;flex:1;">
+                  <div class="lib-name">${catBadge}${esc(f.name || f.folder)}</div>
+                  <div class="lib-sub">${f.video_count} 部影片${photoTag}</div>
+                  <div style="margin-top:6px;">${statusTag}</div>
+                </div>
+              </div>
+              <div class="lib-bottom">
+                <select class="role-select" onchange="changeRole('${jsStr(f.folder)}', this.value)">
+                  <option value="female" ${f.role === "female" ? "selected" : ""}>女演员</option>
+                  <option value="dual" ${f.role === "dual" ? "selected" : ""}>双女主</option>
+                  <option value="male" ${f.role === "male" ? "selected" : ""}>男演员/频道</option>
+                </select>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                  <button class="btn btn-sm btn-ghost" onclick="loadSimilarFolders('${jsStr(f.folder)}', false)" title="用人脸特征比对所有已有演员目录">查相似</button>
+                  <button class="btn btn-sm btn-ghost" onclick="renameFolderUI('${jsStr(f.folder)}')" title="支持改为 分类/演员名 移动到二级分类">改名</button>
+                  <button class="btn btn-sm btn-ghost" onclick="refreshOneRef('${jsStr(f.folder)}')">刷新</button>
+                  <button class="btn btn-sm btn-ghost" onclick="osAction('reveal', '${jsStr(f.path)}')">${esc(fmLabel)}</button>
+                </div>
+              </div>
+            </div>`;
+        })
+        .join("");
+    }
+
+    async function changeRole(folder, role) {
+      try {
+        await api("/api/library/role", { method: "POST", body: JSON.stringify({ root_dir: state.rootDir, folder, role }) });
+        toast(`已更新「${folder}」角色，请点击刷新提取特征`);
+        await loadLibrary();
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    async function renameFolderUI(oldName) {
+      const newName = prompt(`将文件夹「${oldName}」重命名为：`, oldName.trim());
+      if (!newName || newName === oldName) return;
+      try {
+        await api("/api/library/rename", { method: "POST", body: JSON.stringify({ root_dir: state.rootDir, old_name: oldName, new_name: newName }) });
+        toast(`已重命名：${oldName} → ${newName}`);
+        await Promise.all([loadLibrary(), loadScan()]);
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    async function loadSimilarFolders(targetFolder = null, silentIfEmpty = false) {
+      try {
+        const q = targetFolder
+          ? `/api/library/similar?root_dir=${encodeURIComponent(state.rootDir)}&folder=${encodeURIComponent(targetFolder)}`
+          : `/api/library/similar?root_dir=${encodeURIComponent(state.rootDir)}&min_sim=0.42`;
+        const res = await api(q);
+        const pairs = res.pairs || [];
+        if (!pairs.length) {
+          if (!silentIfEmpty) toast(targetFolder ? `「${targetFolder}」尚未提取人脸特征，请先点击刷新` : "当前已建库的演员目录中未发现重复/高度相似人物");
+          if (silentIfEmpty) $("simPanel").classList.remove("visible");
+          return;
+        }
+        const title = targetFolder
+          ? `🔍 与「${targetFolder}」人脸最相似的已有目录（Top-${pairs.length}）`
+          : `🔍 全库发现 ${pairs.length} 组疑似同一演员的目录（可一键合并）`;
+        renderSimilarPanel(pairs, title);
+        if (!silentIfEmpty) $("simPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } catch (e) {
+        if (!silentIfEmpty) toast(e.message, "err");
+      }
+    }
+
+    function renderSimilarPanel(pairs, title) {
+      $("simPanelTitle").textContent = title;
+      $("simPanel").classList.add("visible");
+      $("simGrid").innerHTML = pairs
+        .map((p) => {
+          const pct = Math.round(p.centroid_sim * 100);
+          const vsCls = pct >= 52 ? "" : pct >= 40 ? "med" : "low";
+          const avA = renderSingleAvatar(p.a_avatars?.length ? p.a_avatars : (p.a_avatar ? [p.a_avatar] : []), p.folder_a, "avatar-sm", "无图");
+          const avB = renderSingleAvatar(p.b_avatars?.length ? p.b_avatars : (p.b_avatar ? [p.b_avatar] : []), p.folder_b, "avatar-sm", "无图");
+          return `
+            <div class="sim-row">
+              <div class="sim-pair">
+                <div class="sim-entity">
+                  ${avA}
+                  <div>
+                    <div style="font-weight:700;font-size:13.5px;">${esc(p.folder_a)}</div>
+                    <div style="font-size:11.5px;color:var(--text-dim);">${p.a_videos} 部影片${p.a_photos ? ` · ${p.a_photos} 张照` : ""}</div>
+                  </div>
+                </div>
+                <span class="sim-vs ${vsCls}">相似度 ${pct}%</span>
+                <div class="sim-entity">
+                  ${avB}
+                  <div>
+                    <div style="font-weight:700;font-size:13.5px;">${esc(p.folder_b)}</div>
+                    <div style="font-size:11.5px;color:var(--text-dim);">${p.b_videos} 部影片${p.b_photos ? ` · ${p.b_photos} 张照` : ""}</div>
+                  </div>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-sm btn-success" onclick="mergeFoldersUI('${jsStr(p.folder_b)}', '${jsStr(p.folder_a)}')">合并进「${esc(p.folder_a)}」</button>
+                <button class="btn btn-sm btn-ghost" onclick="mergeFoldersUI('${jsStr(p.folder_a)}', '${jsStr(p.folder_b)}')">合并进「${esc(p.folder_b)}」</button>
+              </div>
+            </div>`;
+        })
+        .join("");
+    }
+
+    async function mergeFoldersUI(srcFolder, dstFolder) {
+      if (!confirm(`确定将「${srcFolder}」里的所有影片和参考照合并进「${dstFolder}」吗？\n（移动操作会记入历史，支持一键撤销；源文件夹变空后会自动删除）`)) return;
+      try {
+        const res = await api("/api/library/merge", {
+          method: "POST",
+          body: JSON.stringify({ root_dir: state.rootDir, src_folder: srcFolder, dst_folder: dstFolder }),
+        });
+        toast(`已合并：${res.moved_videos} 部影片${res.moved_photos ? ` + ${res.moved_photos} 张照` : ""} → ${dstFolder}/${res.removed_src ? "（已清理空目录）" : ""}`);
+        await Promise.all([loadLibrary(), loadScan(), loadHistory()]);
+        loadSimilarFolders(null, true);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    // ---------------- Downloader ----------------
+    async function loadDownloadTasks() {
+      try {
+        const data = await api("/api/download/tasks");
+        state.dlTasks = data.tasks || [];
+        const active = state.dlTasks.filter((t) => ["queued", "probing", "downloading", "merging"].includes(t.status)).length;
+        $("tabBadgeDownload").textContent = active > 0 ? active : state.dlTasks.length;
+        renderDownloadTasks();
+        if (active > 0 && !state.dlPollTimer) {
+          state.dlPollTimer = setInterval(async () => {
+            await loadDownloadTasks();
+            const stillActive = state.dlTasks.some((t) => ["queued", "probing", "downloading", "merging"].includes(t.status));
+            if (!stillActive) {
+              clearInterval(state.dlPollTimer);
+              state.dlPollTimer = null;
+              loadLibrary();
+              loadScan();
+            }
+          }, 1200);
+        }
+      } catch (e) {}
+    }
+
+    function renderDownloadTasks() {
+      const list = state.dlTasks || [];
+      const fmLabel = state.platform.file_manager || "目录";
+      if (!list.length) {
+        $("dlTaskList").innerHTML = `<div class="empty-state"><h3>暂无下载任务</h3><p>在上方粘贴视频链接，yt-dlp 会自动解析原站演员名并直接下载到对应子目录。</p></div>`;
+        return;
+      }
+      const statusMap = {
+        queued: ["tag-none", "排队中"],
+        probing: ["tag-unscanned", "解析元数据"],
+        downloading: ["tag-unscanned", "下载中"],
+        merging: ["tag-medium", "封装 MP4"],
+        done: ["tag-high", "已完成"],
+        error: ["tag-err", "失败"],
+        cancelled: ["tag-none", "已取消"],
+      };
+      $("dlTaskList").innerHTML = list
+        .map((t) => {
+          const [cls, label] = statusMap[t.status] || ["tag-none", t.status];
+          const isRunning = ["queued", "probing", "downloading", "merging"].includes(t.status);
+          return `
+            <div class="dl-task-card">
+              <div class="dl-task-head">
+                <div style="min-width:0;flex:1;">
+                  <div style="font-weight:600;font-size:13.5px;word-break:break-word;">${esc(t.title || t.url)}</div>
+                  <div style="font-size:12px;color:var(--text-dim);margin-top:3px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                    <span class="tag ${cls}">${label}</span>
+                    ${t.target_folder ? `<span class="tag">目标: ${esc(t.target_folder)}/</span>` : ""}
+                    <span>${esc(t.message)}</span>
+                    ${t.eta ? `<span>剩余 ${esc(t.eta)}</span>` : ""}
+                  </div>
+                </div>
+                <div style="display:flex;gap:6px;flex-shrink:0;">
+                  ${isRunning ? `<button class="btn btn-sm btn-danger" onclick="cancelDownload('${t.id}')">取消</button>` : ""}
+                  ${t.status === "done" && t.output_path ? `
+                    <button class="btn btn-sm btn-ghost" onclick="osAction('open', '${jsStr(t.output_path)}')">▶ 播放</button>
+                    <button class="btn btn-sm btn-ghost" onclick="osAction('reveal', '${jsStr(t.output_path)}')">📂 ${esc(fmLabel)}</button>
+                  ` : ""}
+                </div>
+              </div>
+              ${isRunning || t.status === "done" ? `
+                <div class="progress-track">
+                  <div class="progress-fill" style="width:${Math.min(100, t.percent || 0)}%;"></div>
+                </div>` : ""}
+            </div>`;
+        })
+        .join("");
+    }
+
+    $("btnProbeUrl").addEventListener("click", async () => {
+      const firstUrl = $("dlUrlsInput").value.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+      if (!firstUrl) { toast("请先粘贴至少一个视频链接", "err"); return; }
+      const btn = $("btnProbeUrl");
+      btn.disabled = true;
+      btn.textContent = "解析中...";
+      try {
+        const res = await api("/api/download/probe", {
+          method: "POST",
+          body: JSON.stringify({
+            root_dir: state.rootDir,
+            url: firstUrl,
+            proxy: $("dlProxy").value.trim(),
+            cookies_browser: $("dlCookiesBrowser").value,
+          }),
+        });
+        if (!$("dlTargetFolder").value.trim() && res.suggested_folder) {
+          $("dlTargetFolder").value = res.suggested_folder;
+        }
+        const mins = res.duration ? `${Math.floor(res.duration / 60)}分${res.duration % 60}秒` : "未知";
+        const cands = (res.candidates || []).map((c) => `<button class="btn btn-sm btn-ghost" onclick="$('dlTargetFolder').value='${jsStr(c)}'">${esc(c)}</button>`).join("");
+        $("probeResultWrap").style.display = "block";
+        $("probeResultWrap").innerHTML = `
+          <div class="probe-card">
+            ${res.thumbnail ? `<img src="${esc(res.thumbnail)}" style="width:128px;height:76px;object-fit:cover;border-radius:8px;border:1px solid var(--border-strong);" />` : ""}
+            <div style="flex:1;min-width:220px;">
+              <div style="font-weight:700;font-size:14px;">${esc(res.title)}</div>
+              <div style="font-size:12px;color:var(--text-dim);margin-top:4px;display:flex;gap:10px;flex-wrap:wrap;">
+                <span>来源: ${esc(res.extractor || "未知")}</span>
+                <span>频道/作者: <strong>${esc(res.uploader || "无")}</strong></span>
+                <span>时长: ${mins}</span>
+              </div>
+              <div style="margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <span class="tag tag-high">推荐归类: ${esc(res.suggested_folder)}/</span>
+                <span style="font-size:12px;color:var(--text-dim);">${esc(res.suggestion_reason)}</span>
+                ${cands}
+              </div>
+            </div>
+          </div>`;
+        toast("解析成功，已自动填入推荐演员目录");
+      } catch (e) {
+        toast(e.message, "err");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🔍 解析首条元数据预览";
+      }
+    });
+
+    $("btnStartDownload").addEventListener("click", async () => {
+      const urls = $("dlUrlsInput").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      if (!urls.length) { toast("请粘贴至少一个视频链接", "err"); return; }
+      const folderOverride = $("dlTargetFolder").value.trim();
+      try {
+        const res = await api("/api/download/enqueue", {
+          method: "POST",
+          body: JSON.stringify({
+            root_dir: state.rootDir,
+            items: urls.map((u) => ({ url: u, target_folder: folderOverride })),
+            proxy: $("dlProxy").value.trim(),
+            cookies_browser: $("dlCookiesBrowser").value,
+            concurrency: Number($("dlConcurrency").value || 3),
+            fragment_threads: Number($("dlFragThreads").value || 8),
+          }),
+        });
+        toast(`已加入 ${res.added} 个下载任务`);
+        $("dlUrlsInput").value = "";
+        $("dlTargetFolder").value = "";
+        $("probeResultWrap").style.display = "none";
+        await loadDownloadTasks();
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    });
+
+    async function cancelDownload(tid) {
+      await api("/api/download/cancel", { method: "POST", body: JSON.stringify({ task_id: tid }) });
+      await loadDownloadTasks();
+    }
+
+    $("btnClearFinishedDl").addEventListener("click", async () => {
+      await api("/api/download/clear", { method: "POST" });
+      await loadDownloadTasks();
+    });
+
+    // ---------------- Render History ----------------
+    function renderHistory() {
+      const list = state.historyData || [];
+      if (!list.length) {
+        $("historyList").innerHTML = `<div class="empty-state"><h3>暂无移动记录</h3><p>执行归类移动后，这里会保留完整批次记录并支持一键撤销。</p></div>`;
+        return;
+      }
+      $("historyList").innerHTML = list
+        .map((b) => {
+          const opsHtml = (b.operations || [])
+            .map((op) => `<div><span>${esc(op.filename)}</span><span class="op-arrow">→</span><strong style="color:var(--text);">${esc(op.target_folder)}/</strong>${op.companions?.length ? `<span class="tag">+${op.companions.length}字幕</span>` : ""}</div>`)
+            .join("");
+          return `
+            <div class="history-card ${b.undone ? "undone" : ""}">
+              <div class="history-head">
+                <div>
+                  <span style="font-weight:700;font-size:14px;">批次 #${esc(b.batch_id)}</span>
+                  <span style="color:var(--text-dim);font-size:12.5px;margin-left:10px;">${esc(b.timestamp)} · 共 ${b.operations.length} 部</span>
+                  ${b.undone ? `<span class="tag tag-none" style="margin-left:8px;">已撤销 (${esc(b.undone_at || "")})</span>` : `<span class="tag tag-high" style="margin-left:8px;">已生效</span>`}
+                </div>
+                ${b.undone ? "" : `<button class="btn btn-sm btn-danger" onclick="undoBatch('${esc(b.batch_id)}')">↩ 撤销此批次</button>`}
+              </div>
+              <div class="history-ops">${opsHtml}</div>
+            </div>`;
+        })
+        .join("");
+    }
+
+    async function undoBatch(batchId) {
+      if (!confirm(`确定要撤销批次 #${batchId}，把文件还原回原位置吗？`)) return;
+      try {
+        const res = await api("/api/history/undo", { method: "POST", body: JSON.stringify({ batch_id: batchId }) });
+        toast(`已还原 ${res.restored_count} 部影片`);
+        await Promise.all([loadScan(), loadLibrary(), loadHistory()]);
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    // ---------------- Analysis Jobs ----------------
+    async function triggerAnalyze(mode, targetFolder = null) {
+      try {
+        await api("/api/jobs/analyze", {
+          method: "POST",
+          body: JSON.stringify({
+            root_dir: state.rootDir,
+            mode,
+            include_root: $("chkRoot").checked,
+            include_unclassified: $("chkUnclassified").checked,
+            target_folder: targetFolder,
+          }),
+        });
+        startPollingJob();
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    function refreshOneRef(folder) { triggerAnalyze("refresh_one_ref", folder); }
+
+    async function checkJobStatus() {
+      try {
+        const job = await api("/api/jobs/status");
+        updateProgressUI(job);
+        if (job.status === "running") startPollingJob();
+      } catch (e) {}
+    }
+
+    function startPollingJob() {
+      if (state.pollTimer) clearInterval(state.pollTimer);
+      setButtonsBusy(true);
+      state.pollTimer = setInterval(async () => {
+        try {
+          const job = await api("/api/jobs/status");
+          updateProgressUI(job);
+          if (job.status !== "running") {
+            clearInterval(state.pollTimer);
+            state.pollTimer = null;
+            setButtonsBusy(false);
+            if (job.status === "done") toast(job.message || "识别完成");
+            else if (job.status === "error") toast(job.message || "识别失败", "err");
+            else if (job.status === "cancelled") toast("任务已取消", "err");
+            await Promise.all([loadScan(), loadLibrary()]);
+          }
+        } catch (e) {}
+      }, 900);
+    }
+
+    function setButtonsBusy(busy) {
+      $("btnAnalyze").disabled = busy;
+      $("btnFullCluster").disabled = busy;
+      $("btnRebuildRefs").disabled = busy;
+      $("btnIndexMissingRefs").disabled = busy;
+    }
+
+    function updateProgressUI(job) {
+      const box = $("progressBox");
+      if (job.status === "running") {
+        box.classList.add("visible");
+        $("progressMsg").textContent = job.message || "处理中...";
+        const pct = job.total > 0 ? Math.min(100, Math.round((job.current / job.total) * 100)) : 12;
+        $("progressFill").style.width = `${pct}%`;
+        $("progressCount").textContent = job.total > 0 ? `${job.current} / ${job.total} (${pct}%)` : "";
+      } else {
+        box.classList.remove("visible");
+      }
+    }
+
+    async function osAction(kind, path) {
+      try { await api(`/api/os/${kind}`, { method: "POST", body: JSON.stringify({ path }) }); }
+      catch (e) { toast(e.message, "err"); }
+    }
+
+    // ---------------- Events ----------------
+    $("btnPickDir").addEventListener("click", async () => {
+      try {
+        const res = await api("/api/os/pick-dir", {
+          method: "POST",
+          body: JSON.stringify({ initial_dir: $("rootDirInput").value.trim() }),
+        });
+        if (res.path) {
+          $("rootDirInput").value = res.path;
+          await Promise.all([loadScan(), loadLibrary()]);
+          const cfg = await api("/api/config");
+          if (cfg.recent_dirs) {
+            $("recentDirsDatalist").innerHTML = cfg.recent_dirs.map((d) => `<option value="${esc(d)}"></option>`).join("");
+          }
+          toast(`已切换目录：${res.path}`);
+        }
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    });
+    $("btnLoadDir").addEventListener("click", async () => {
+      await Promise.all([loadScan(), loadLibrary()]);
+      const cfg = await api("/api/config");
+      if (cfg.recent_dirs) {
+        $("recentDirsDatalist").innerHTML = cfg.recent_dirs.map((d) => `<option value="${esc(d)}"></option>`).join("");
+      }
+    });
+    $("rootDirInput").addEventListener("keydown", (e) => { if (e.key === "Enter") Promise.all([loadScan(), loadLibrary()]); });
+    $("chkRoot").addEventListener("change", loadScan);
+    $("chkUnclassified").addEventListener("change", loadScan);
+    $("btnRevealRoot").addEventListener("click", () => osAction("reveal", $("rootDirInput").value.trim()));
+    $("btnAnalyze").addEventListener("click", () => triggerAnalyze("incremental"));
+    $("btnFullCluster").addEventListener("click", async () => {
+      state.clusterMode = "all";
+      state.filter = "all";
+      if (state.scanData && state.scanData.stats.unscanned > 0) {
+        toast("正在提取全部待分类影片人脸并执行零预设聚类...");
+        await triggerAnalyze("cluster_only");
+      } else {
+        await loadScan();
+        toast("已切换为「零预设全量人脸聚类」视图");
+      }
+    });
+    $("btnToggleClusterMode").addEventListener("click", () => {
+      state.clusterMode = state.clusterMode === "all" ? "unmatched" : "all";
+      loadScan();
+    });
+    $("btnRebuildRefs").addEventListener("click", () => {
+      if (confirm("确定要重新扫描所有演员文件夹重建人脸特征库吗？")) triggerAnalyze("rebuild_refs");
+    });
+    $("btnIndexMissingRefs").addEventListener("click", () => triggerAnalyze("incremental"));
+    $("btnFindSimilarLib").addEventListener("click", () => loadSimilarFolders(null, false));
+    $("btnCancelJob").addEventListener("click", async () => {
+      await api("/api/jobs/cancel", { method: "POST" });
+      toast("正在停止任务...");
+    });
+    $("libSearch").addEventListener("input", renderLibrary);
+
+    $("btnSelectHigh").addEventListener("click", () => {
+      if (!state.scanData) return;
+      for (const it of state.scanData.items) {
+        if (it.confidence === "high" && (state.targetInputs.get(it.id) || it.recommended_folder)) {
+          const tf = state.targetInputs.get(it.id) || it.recommended_folder;
+          state.selected.set(it.id, { src: itemPath(it), target_folder: tf });
+        }
+      }
+      renderWorkspace();
+    });
+    function itemPath(it) { return it.path; }
+
+    const clearSel = () => { state.selected.clear(); renderWorkspace(); };
+    $("btnClearSelect").addEventListener("click", clearSel);
+    $("btnFloatClear").addEventListener("click", clearSel);
+
+    $("btnBatchMove").addEventListener("click", async () => {
+      const items = [];
+      for (const [id, info] of state.selected.entries()) {
+        const tf = ($("input_" + id)?.value || state.targetInputs.get(id) || info.target_folder || "").trim();
+        if (!tf) { toast("存在已勾选但未填写目标文件夹的影片，请补充或取消勾选", "err"); return; }
+        items.push({ src: info.src, target_folder: tf });
+      }
+      if (!items.length) return;
+      await doMove(items);
+    });
+
+    init();
+  </script>
+</body>
+</html>

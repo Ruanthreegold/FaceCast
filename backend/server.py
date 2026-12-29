@@ -1,0 +1,426 @@
+import os
+import sys
+from typing import List, Optional, Dict
+
+from fastapi import FastAPI, HTTPException, Query, UploadFile, File, Form
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+BASE_APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+if BACKEND_DIR not in sys.path:
+    sys.path.insert(0, BACKEND_DIR)
+
+DATA_DIR = os.path.join(BASE_APP_DIR, "data")
+FRONTEND_INDEX = os.path.join(BASE_APP_DIR, "frontend", "index.html")
+HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
+
+from face_engine import FaceOrganizerEngine
+from downloader import DownloadManager, probe_video_url
+from file_ops import (
+    get_platform_info,
+    execute_batch_move,
+    undo_batch_move,
+    load_history,
+    rename_performer_folder,
+    merge_performer_folders,
+    reveal_in_file_manager,
+    open_with_default_app,
+    pick_directory_dialog,
+    save_reference_photo_bytes,
+)
+
+engine = FaceOrganizerEngine(DATA_DIR)
+dl_manager = DownloadManager(
+    get_aliases_fn=lambda: engine.config.get("aliases", {}),
+    get_concurrency_fn=lambda: engine.config.get("download_concurrency", 3),
+    get_frag_threads_fn=lambda: engine.config.get("download_fragment_threads", 8),
+)
+
+app = FastAPI(title="FaceCast 识面 · 本地视频人脸智能归类工具")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class ConfigUpdate(BaseModel):
+    root_dir: Optional[str] = None
+    high_threshold: Optional[float] = None
+    medium_threshold: Optional[float] = None
+    cluster_threshold: Optional[float] = None
+    aliases: Optional[Dict[str, str]] = None
+    download_proxy: Optional[str] = None
+    download_cookies_browser: Optional[str] = None
+    download_concurrency: Optional[int] = None
+    download_fragment_threads: Optional[int] = None
+
+
+class AnalyzeRequest(BaseModel):
+    root_dir: str
+    mode: str = "incremental"  # incremental | rebuild_refs | refresh_one_ref | cluster_only
+    include_root: bool = True
+    include_unclassified: bool = True
+    target_folder: Optional[str] = None
+
+
+class MoveItem(BaseModel):
+    src: str
+    target_folder: str
+
+
+class BatchMoveRequest(BaseModel):
+    root_dir: str
+    items: List[MoveItem]
+
+
+class UndoRequest(BaseModel):
+    batch_id: str
+
+
+class RoleUpdateRequest(BaseModel):
+    root_dir: str
+    folder: str
+    role: str
+
+
+class RenameRequest(BaseModel):
+    root_dir: str
+    old_name: str
+    new_name: str
+
+
+class MergeRequest(BaseModel):
+    root_dir: str
+    src_folder: str
+    dst_folder: str
+
+
+class PathRequest(BaseModel):
+    path: str
+
+
+class ProbeRequest(BaseModel):
+    root_dir: str
+    url: str
+    proxy: Optional[str] = None
+    cookies_browser: Optional[str] = None
+
+
+class DownloadItemReq(BaseModel):
+    url: str
+    target_folder: str = ""
+
+
+class DownloadEnqueueRequest(BaseModel):
+    root_dir: str
+    items: List[DownloadItemReq]
+    proxy: Optional[str] = None
+    cookies_browser: Optional[str] = None
+    concurrency: Optional[int] = None
+    fragment_threads: Optional[int] = None
+
+
+class PickDirRequest(BaseModel):
+    initial_dir: Optional[str] = None
+
+
+class TaskIdRequest(BaseModel):
+    task_id: str
+
+
+@app.get("/", response_class=HTMLResponse)
+def serve_index():
+    with open(FRONTEND_INDEX, "r", encoding="utf-8") as fp:
+        return fp.read()
+
+
+@app.get("/avatars/{filename}")
+def serve_avatar(filename: str):
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    path = os.path.join(engine.avatar_dir, filename)
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Avatar not found")
+    return FileResponse(path, media_type="image/jpeg")
+
+
+@app.get("/api/config")
+def get_config():
+    return {
+        **engine.config,
+        "platform": get_platform_info(),
+    }
+
+
+@app.post("/api/config")
+def update_config(req: ConfigUpdate):
+    updates = {k: v for k, v in req.model_dump().items() if v is not None}
+    if "root_dir" in updates and not os.path.isdir(updates["root_dir"]):
+        raise HTTPException(status_code=400, detail=f"目录不存在: {updates['root_dir']}")
+    return {
+        **engine.save_config(updates),
+        "platform": get_platform_info(),
+    }
+
+
+@app.get("/api/scan")
+def scan_workspace(
+    root_dir: Optional[str] = Query(default=None),
+    include_root: bool = Query(default=True),
+    include_unclassified: bool = Query(default=True),
+    cluster_mode: str = Query(default="unmatched"),
+):
+    rdir = root_dir or engine.config["root_dir"]
+    if not os.path.isdir(rdir):
+        raise HTTPException(status_code=400, detail=f"目录不存在: {rdir}")
+    if rdir != engine.config.get("root_dir"):
+        engine.save_config({"root_dir": rdir})
+    return engine.evaluate_targets(rdir, include_root, include_unclassified, cluster_mode=cluster_mode)
+
+
+@app.post("/api/jobs/analyze")
+def start_analyze(req: AnalyzeRequest):
+    if not os.path.isdir(req.root_dir):
+        raise HTTPException(status_code=400, detail=f"目录不存在: {req.root_dir}")
+    started = engine.start_analysis_job(
+        root_dir=req.root_dir,
+        mode=req.mode,
+        include_root=req.include_root,
+        include_unclassified=req.include_unclassified,
+        target_folder=req.target_folder,
+    )
+    if not started:
+        raise HTTPException(status_code=409, detail="已有正在运行的分析任务，请稍候或先取消")
+    return {"started": True, "job": engine.job_state}
+
+
+@app.get("/api/jobs/status")
+def get_job_status():
+    return engine.job_state
+
+
+@app.post("/api/jobs/cancel")
+def cancel_job():
+    engine.cancel_job()
+    return {"cancelled": True}
+
+
+@app.get("/api/library")
+def get_library(root_dir: Optional[str] = Query(default=None)):
+    rdir = root_dir or engine.config["root_dir"]
+    if not os.path.isdir(rdir):
+        raise HTTPException(status_code=400, detail=f"目录不存在: {rdir}")
+    overview = engine.get_library_overview(rdir)
+    return {
+        "root_dir": rdir,
+        "folders": overview["folders"],
+        "categories": overview["categories"],
+    }
+
+
+@app.post("/api/library/create-from-photos")
+async def create_from_photos(
+    root_dir: str = Form(...),
+    folder_name: str = Form(...),
+    role: str = Form(default="female"),
+    files: List[UploadFile] = File(...),
+):
+    if role not in {"female", "male", "dual"}:
+        raise HTTPException(status_code=400, detail="role 必须是 female / male / dual")
+    if not files:
+        raise HTTPException(status_code=400, detail="请至少上传 1 张包含清晰人脸的照片")
+    try:
+        payload = []
+        for uf in files[:8]:
+            content = await uf.read()
+            if content:
+                payload.append({"filename": uf.filename or "photo.jpg", "content": content})
+        if not payload:
+            raise ValueError("上传的文件为空")
+        saved = save_reference_photo_bytes(root_dir, folder_name, payload)
+        engine.set_folder_role(root_dir, saved["folder"], role)
+        meta = engine.index_folder_sync(root_dir, saved["folder"])
+        if not meta.get("clusters"):
+            raise ValueError("照片已保存，但未能检测到清晰人脸，请换一张更清晰的正脸照")
+        return {
+            "ok": True,
+            "folder": saved["folder"],
+            "faces_detected": meta.get("total_faces", 0),
+            "avatars": meta.get("avatars", []),
+            "similar_folders": engine.find_similar_library_folders(root_dir, target_folder=saved["folder"]),
+        }
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/library/role")
+def update_folder_role(req: RoleUpdateRequest):
+    if req.role not in {"female", "male", "dual"}:
+        raise HTTPException(status_code=400, detail="role 必须是 female / male / dual")
+    engine.set_folder_role(req.root_dir, req.folder, req.role)
+    return {"ok": True, "folder": req.folder, "role": req.role}
+
+
+@app.post("/api/library/rename")
+def rename_folder(req: RenameRequest):
+    try:
+        res = rename_performer_folder(req.root_dir, req.old_name, req.new_name)
+        engine.migrate_renamed_folder(req.root_dir, res["old_name"], res["new_name"])
+        return {"ok": True, **res}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/library/similar")
+def get_similar_folders(
+    root_dir: Optional[str] = Query(default=None),
+    folder: Optional[str] = Query(default=None),
+    min_sim: float = Query(default=0.42),
+):
+    rdir = root_dir or engine.config["root_dir"]
+    if not os.path.isdir(rdir):
+        raise HTTPException(status_code=400, detail=f"目录不存在: {rdir}")
+    pairs = engine.find_similar_library_folders(rdir, target_folder=folder, min_sim=min_sim)
+    return {"root_dir": rdir, "target_folder": folder, "pairs": pairs}
+
+
+@app.post("/api/library/merge")
+def merge_folders(req: MergeRequest):
+    try:
+        res = merge_performer_folders(req.root_dir, req.src_folder, req.dst_folder, HISTORY_PATH)
+        engine.merge_ref_caches(req.root_dir, req.src_folder, req.dst_folder)
+        return {"ok": True, **res}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/move")
+def batch_move(req: BatchMoveRequest):
+    try:
+        items = [{"src": it.src, "target_folder": it.target_folder} for it in req.items]
+        return execute_batch_move(req.root_dir, items, HISTORY_PATH)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/history")
+def get_history():
+    return {"batches": load_history(HISTORY_PATH)}
+
+
+@app.post("/api/history/undo")
+def undo_move(req: UndoRequest):
+    try:
+        return undo_batch_move(req.batch_id, HISTORY_PATH)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ---------------- Download endpoints ----------------
+
+@app.post("/api/download/probe")
+def dl_probe(req: ProbeRequest):
+    try:
+        if req.proxy is not None or req.cookies_browser is not None:
+            engine.save_config({
+                "download_proxy": (req.proxy or "").strip(),
+                "download_cookies_browser": (req.cookies_browser or "").strip(),
+            })
+        return probe_video_url(
+            url=req.url.strip(),
+            root_dir=req.root_dir,
+            aliases=engine.config.get("aliases", {}),
+            proxy=req.proxy,
+            cookies_browser=req.cookies_browser,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"解析失败: {e}")
+
+
+@app.post("/api/download/enqueue")
+def dl_enqueue(req: DownloadEnqueueRequest):
+    if not os.path.isdir(req.root_dir):
+        raise HTTPException(status_code=400, detail=f"目录不存在: {req.root_dir}")
+    cfg_updates: Dict[str, object] = {}
+    if req.proxy is not None:
+        cfg_updates["download_proxy"] = req.proxy.strip()
+    if req.cookies_browser is not None:
+        cfg_updates["download_cookies_browser"] = req.cookies_browser.strip()
+    if req.concurrency is not None:
+        cfg_updates["download_concurrency"] = max(1, min(4, int(req.concurrency)))
+    if req.fragment_threads is not None:
+        cfg_updates["download_fragment_threads"] = max(1, min(16, int(req.fragment_threads)))
+    if cfg_updates:
+        engine.save_config(cfg_updates)
+
+    added = []
+    for it in req.items:
+        u = it.url.strip()
+        if not u:
+            continue
+        t = dl_manager.enqueue(
+            root_dir=req.root_dir,
+            url=u,
+            target_folder=it.target_folder,
+            proxy=req.proxy,
+            cookies_browser=req.cookies_browser,
+            fragment_threads=req.fragment_threads,
+        )
+        added.append(t)
+    return {"added": len(added), "tasks": added}
+
+
+@app.get("/api/download/tasks")
+def dl_tasks():
+    return {"tasks": dl_manager.list_tasks()}
+
+
+@app.post("/api/download/cancel")
+def dl_cancel(req: TaskIdRequest):
+    ok = dl_manager.cancel_task(req.task_id)
+    return {"ok": ok}
+
+
+@app.post("/api/download/clear")
+def dl_clear():
+    dl_manager.clear_finished()
+    return {"ok": True}
+
+
+# ---------------- OS helpers ----------------
+
+@app.post("/api/os/reveal")
+def os_reveal(req: PathRequest):
+    try:
+        reveal_in_file_manager(req.path)
+        return {"ok": True}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/os/open")
+def os_open(req: PathRequest):
+    try:
+        open_with_default_app(req.path)
+        return {"ok": True}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/os/pick-dir")
+def os_pick_dir(req: PickDirRequest):
+    try:
+        chosen = pick_directory_dialog(req.initial_dir or engine.config.get("root_dir", ""))
+        return {"path": chosen, "cancelled": not bool(chosen)}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+if __name__ == "__main__":
+    import uvicorn
+    port = int(os.environ.get("PORT", "8765"))
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")

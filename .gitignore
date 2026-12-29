@@ -1,0 +1,14 @@
+# Virtual environments
+.venv/
+.venv_win/
+venv/
+__pycache__/
+*.pyc
+
+# Local runtime data (models, caches, avatars, personal config & move history)
+data/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini

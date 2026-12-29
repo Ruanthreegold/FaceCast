@@ -1,0 +1,1523 @@
+import os
+import re
+import json
+import time
+import hashlib
+import platform
+import threading
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from typing import Dict, List, Any, Optional, Tuple
+
+import cv2
+import numpy as np
+
+from file_ops import (
+    default_videos_dir,
+    folder_to_abs,
+    split_category_and_name,
+    list_subfolders,
+    list_videos_in_dir,
+    list_reference_images_in_dir,
+    scan_target_videos,
+)
+
+DEFAULT_MALE_FOLDERS = set()
+DEFAULT_DUAL_FOLDERS = set()
+DEFAULT_ALIASES: Dict[str, str] = {}
+
+
+def md5_short(text: str) -> str:
+    return hashlib.md5(text.encode("utf-8")).hexdigest()[:12]
+
+
+def normalize(vec: np.ndarray) -> np.ndarray:
+    n = np.linalg.norm(vec)
+    return (vec / n).astype(np.float32) if n > 1e-8 else vec.astype(np.float32)
+
+
+def imread_unicode(path: str) -> Optional[np.ndarray]:
+    """Windows-safe Unicode image reader (cv2.imread fails on Chinese paths on Windows)."""
+    try:
+        data = np.fromfile(path, dtype=np.uint8)
+        if data.size == 0:
+            return None
+        return cv2.imdecode(data, cv2.IMREAD_COLOR)
+    except Exception:
+        return None
+
+
+def imwrite_unicode(path: str, img: np.ndarray, quality: int = 88) -> bool:
+    """Windows-safe Unicode JPEG writer."""
+    try:
+        ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+        if not ok:
+            return False
+        buf.tofile(path)
+        return True
+    except Exception:
+        return False
+
+
+def get_duration(path: str) -> float:
+    cmd = [
+        "ffprobe",
+        "-v", "error",
+        "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1",
+        path,
+    ]
+    creationflags = subprocess.CREATE_NO_WINDOW if platform.system() == "Windows" else 0
+    r = subprocess.run(cmd, capture_output=True, text=True, creationflags=creationflags)
+    try:
+        return float(r.stdout.strip())
+    except Exception:
+        return 0.0
+
+
+def extract_single_frame(args):
+    path, ts = args
+    cmd = [
+        "ffmpeg",
+        "-nostdin",
+        "-v", "error",
+        "-ss", f"{ts:.2f}",
+        "-i", path,
+        "-frames:v", "1",
+        "-vf", "scale='min(960,iw)':-2",
+        "-f", "image2pipe",
+        "-vcodec", "mjpeg",
+        "-q:v", "3",
+        "-",
+    ]
+    creationflags = subprocess.CREATE_NO_WINDOW if platform.system() == "Windows" else 0
+    r = subprocess.run(cmd, capture_output=True, creationflags=creationflags)
+    if r.returncode != 0 or not r.stdout:
+        return None
+    arr = np.frombuffer(r.stdout, dtype=np.uint8)
+    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    return img
+
+
+def sample_video_frames(path: str, n_frames: int, pool: ThreadPoolExecutor):
+    dur = get_duration(path)
+    if dur <= 2.0:
+        return []
+    start = dur * 0.05
+    end = dur * 0.95
+    timestamps = [dur * 0.5] if n_frames == 1 else np.linspace(start, end, n_frames).tolist()
+    frames = list(pool.map(extract_single_frame, [(path, ts) for ts in timestamps]))
+    return [f for f in frames if f is not None]
+
+
+def crop_face_avatar(img: np.ndarray, bbox, out_path: str, size: int = 168) -> bool:
+    h_img, w_img = img.shape[:2]
+    x1, y1, x2, y2 = [float(v) for v in bbox]
+    bw = x2 - x1
+    bh = y2 - y1
+    cx = (x1 + x2) / 2.0
+    cy = (y1 + y2) / 2.0
+    side = max(bw, bh) * 1.48
+    half = side / 2.0
+    nx1 = int(max(0, round(cx - half)))
+    ny1 = int(max(0, round(cy - half * 1.08)))
+    nx2 = int(min(w_img, round(cx + half)))
+    ny2 = int(min(h_img, round(cy + half * 0.92)))
+    if nx2 - nx1 < 20 or ny2 - ny1 < 20:
+        return False
+    crop = img[ny1:ny2, nx1:nx2]
+    resized = cv2.resize(crop, (size, size), interpolation=cv2.INTER_AREA)
+    return imwrite_unicode(out_path, resized, quality=88)
+
+
+def select_diverse_records(records, centroid: np.ndarray, max_vecs: int = 20, max_avatars: int = 4):
+    """
+    Selects up to max_vecs high-quality diverse face records across distinct videos/angles
+    for stronger embedding matching, and up to max_avatars visually distinct clear records for gallery preview.
+    """
+    if not records:
+        return [], []
+
+    def quality(r):
+        sim_c = float(np.dot(r["emb"], centroid))
+        return sim_c * 0.58 + min(r["size"] / 180.0, 1.0) * 0.22 + r["score"] * 0.20 + (0.18 if r.get("is_photo") else 0.0)
+
+    ranked = sorted(records, key=quality, reverse=True)
+    # Keep high-quality core candidates (fallback to all if few)
+    core = [r for r in ranked if float(np.dot(r["emb"], centroid)) >= 0.45] or ranked
+
+    # 1. Diverse vector selection (up to max_vecs): prioritize uploaded photos, then diverse angles/videos
+    selected_vecs = []
+    used_indices = set()
+    # Always include uploaded reference photos first
+    for idx, r in enumerate(core):
+        if r.get("is_photo") and len(selected_vecs) < max_vecs:
+            selected_vecs.append(r)
+            used_indices.add(idx)
+
+    # First pass: encourage angular & video diversity
+    for idx, r in enumerate(core):
+        if idx in used_indices or len(selected_vecs) >= max_vecs:
+            continue
+        if not selected_vecs:
+            selected_vecs.append(r)
+            used_indices.add(idx)
+            continue
+        sims = [float(np.dot(r["emb"], s["emb"])) for s in selected_vecs]
+        if max(sims) < 0.88:
+            selected_vecs.append(r)
+            used_indices.add(idx)
+
+    # Second pass: fill remaining slots by quality
+    for idx, r in enumerate(core):
+        if idx in used_indices or len(selected_vecs) >= max_vecs:
+            continue
+        selected_vecs.append(r)
+        used_indices.add(idx)
+
+    # 2. Diverse avatar selection (up to max_avatars): crisp, visually distinct angles & videos
+    selected_avs = []
+    used_av_indices = set()
+    used_av_vids = set()
+    # Uploaded photos first (up to 2)
+    for idx, r in enumerate(core):
+        if r.get("is_photo") and len(selected_avs) < min(2, max_avatars):
+            selected_avs.append(r)
+            used_av_indices.add(idx)
+            used_av_vids.add(r["video"])
+
+    # Prefer distinct videos + distinct angles
+    for idx, r in enumerate(core):
+        if len(selected_avs) >= max_avatars:
+            break
+        if idx in used_av_indices:
+            continue
+        if selected_avs:
+            max_s = max(float(np.dot(r["emb"], s["emb"])) for s in selected_avs)
+            if max_s > 0.84:
+                continue
+        if r["video"] not in used_av_vids or len(selected_avs) == 0:
+            selected_avs.append(r)
+            used_av_indices.add(idx)
+            used_av_vids.add(r["video"])
+
+    # Fill remaining avatar slots with best angle diversity even from same video
+    for idx, r in enumerate(core):
+        if len(selected_avs) >= max_avatars:
+            break
+        if idx in used_av_indices:
+            continue
+        if selected_avs:
+            max_s = max(float(np.dot(r["emb"], s["emb"])) for s in selected_avs)
+            if max_s > 0.86:
+                continue
+        selected_avs.append(r)
+        used_av_indices.add(idx)
+
+    # Final fallback if video had very uniform frames
+    for idx, r in enumerate(core):
+        if len(selected_avs) >= max_avatars:
+            break
+        if idx not in used_av_indices:
+            selected_avs.append(r)
+            used_av_indices.add(idx)
+
+    return selected_vecs, selected_avs
+
+
+def cluster_faces(face_records, sim_thresh: float = 0.45):
+    if not face_records:
+        return []
+    sorted_recs = sorted(face_records, key=lambda x: (x["score"], x["size"]), reverse=True)
+    clusters = []
+    for rec in sorted_recs:
+        emb = rec["emb"]
+        best_idx = -1
+        best_sim = -1.0
+        for idx, cl in enumerate(clusters):
+            sim = float(np.dot(emb, cl["centroid"]))
+            if sim > best_sim:
+                best_sim = sim
+                best_idx = idx
+        if best_idx >= 0 and best_sim >= sim_thresh:
+            cl = clusters[best_idx]
+            cl["records"].append(rec)
+            cl["videos"].add(rec["video"])
+            weights = np.array([r["score"] * r.get("weight", 1.0) for r in cl["records"]], dtype=np.float32)
+            embs = np.stack([r["emb"] for r in cl["records"]], axis=0)
+            cl["centroid"] = normalize((embs * weights[:, None]).sum(axis=0))
+        else:
+            clusters.append({
+                "centroid": emb.copy(),
+                "records": [rec],
+                "videos": {rec["video"]},
+            })
+
+    for cl in clusters:
+        cl["mean_score"] = float(np.mean([r["score"] for r in cl["records"]]))
+        diverse_vecs, diverse_avs = select_diverse_records(cl["records"], cl["centroid"], max_vecs=20, max_avatars=4)
+        cl["rep_embs"] = np.stack([r["emb"] for r in diverse_vecs], axis=0).astype(np.float32)
+        cl["best_records"] = diverse_avs
+    return clusters
+
+
+def compare_arrays(c_a: np.ndarray, reps_a: np.ndarray, c_b: np.ndarray, reps_b: np.ndarray) -> Tuple[float, float, float]:
+    centroid_sim = float(np.dot(c_a, c_b))
+    sim_mat = reps_a @ reps_b.T
+    flat = np.sort(sim_mat.ravel())[::-1]
+    top3_sim = float(np.mean(flat[: min(3, len(flat))])) if len(flat) else 0.0
+    max_sim = float(flat[0]) if len(flat) else 0.0
+    return centroid_sim, top3_sim, max_sim
+
+
+def match_by_filename(filename: str, performer_dirs: List[str], aliases: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    fname_lower = filename.lower()
+    # Sort by performer leaf name length descending
+    sorted_dirs = sorted(performer_dirs, key=lambda x: len(split_category_and_name(x)[1].strip()), reverse=True)
+    for folder in sorted_dirs:
+        _, leaf = split_category_and_name(folder)
+        clean = leaf.strip()
+        if len(clean) < 3 or clean.startswith("_"):
+            continue
+        if " & " in clean:
+            parts = [p.strip().lower() for p in clean.split(" & ") if p.strip()]
+            if parts and all(p in fname_lower for p in parts):
+                return {"folder": folder, "reason": f"文件名包含「{clean}」"}
+            continue
+        if re.fullmatch(r"[A-Za-z0-9 _.-]+", clean):
+            pattern = r"(?<![A-Za-z0-9])" + re.escape(clean.lower()) + r"(?![A-Za-z0-9])"
+            if re.search(pattern, fname_lower):
+                return {"folder": folder, "reason": f"文件名命中「{clean}」"}
+        else:
+            if clean.lower() in fname_lower:
+                return {"folder": folder, "reason": f"文件名命中「{clean}」"}
+
+    # Alias match (matches either exact folder path or leaf name in 2-level hierarchy)
+    for alias, target_name in aliases.items():
+        if alias.lower() not in fname_lower:
+            continue
+        if target_name in performer_dirs:
+            return {"folder": target_name, "reason": f"片名别名「{alias}」→ {target_name}"}
+        for folder in performer_dirs:
+            _, leaf = split_category_and_name(folder)
+            if leaf.strip().lower() == target_name.strip().lower():
+                return {"folder": folder, "reason": f"片名别名「{alias}」→ {folder}"}
+
+    return None
+
+
+def extract_filename_hint(filename: str) -> Optional[str]:
+    m = re.search(r"(?:feat\.|主演_)\s*([A-Za-z0-9\u4e00-\u9fff ._'-]{3,40}?)(?:\s+by\s+|\s+频道_|\s*[–—\-_|])", filename, re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    m2 = re.search(r"@([A-Za-z0-9_.-]{3,30})", filename)
+    if m2:
+        return m2.group(1).strip()
+    return None
+
+
+def select_onnx_providers() -> List[str]:
+    try:
+        import onnxruntime as ort
+        avail = set(ort.get_available_providers())
+        providers = []
+        if "CUDAExecutionProvider" in avail:
+            providers.append("CUDAExecutionProvider")
+        if "DmlExecutionProvider" in avail:
+            providers.append("DmlExecutionProvider")
+        providers.append("CPUExecutionProvider")
+        return providers
+    except Exception:
+        return ["CPUExecutionProvider"]
+
+
+class FaceOrganizerEngine:
+    def __init__(self, data_dir: str):
+        self.data_dir = data_dir
+        self.model_root = os.path.join(data_dir, "models")
+        self.cache_dir = os.path.join(data_dir, "cache")
+        self.avatar_dir = os.path.join(self.cache_dir, "avatars")
+        self.config_path = os.path.join(data_dir, "config.json")
+        self.ref_meta_path = os.path.join(self.cache_dir, "ref_meta.json")
+        self.ref_vecs_path = os.path.join(self.cache_dir, "ref_vecs.npz")
+        self.tgt_meta_path = os.path.join(self.cache_dir, "target_meta.json")
+        self.tgt_vecs_path = os.path.join(self.cache_dir, "target_vecs.npz")
+
+        os.makedirs(self.model_root, exist_ok=True)
+        os.makedirs(self.avatar_dir, exist_ok=True)
+
+        self._model = None
+        self._model_lock = threading.Lock()
+        self._job_lock = threading.Lock()
+        self._cancel_event = threading.Event()
+
+        self.config = self._load_config()
+        self.ref_meta, self.ref_vecs = self._load_cache(self.ref_meta_path, self.ref_vecs_path)
+        self.tgt_meta, self.tgt_vecs = self._load_cache(self.tgt_meta_path, self.tgt_vecs_path)
+
+        self.job_state: Dict[str, Any] = {
+            "status": "idle",
+            "phase": "",
+            "message": "",
+            "current": 0,
+            "total": 0,
+            "started_at": None,
+            "finished_at": None,
+            "error": None,
+        }
+
+    def _load_config(self) -> Dict[str, Any]:
+        default_cfg = {
+            "root_dir": default_videos_dir(),
+            "recent_dirs": [],
+            "male_folders": sorted(DEFAULT_MALE_FOLDERS),
+            "dual_folders": sorted(DEFAULT_DUAL_FOLDERS),
+            "aliases": dict(DEFAULT_ALIASES),
+            "high_threshold": 0.52,
+            "medium_threshold": 0.40,
+            "cluster_threshold": 0.45,
+            "download_proxy": "",
+            "download_cookies_browser": "",
+            "download_concurrency": 3,
+            "download_fragment_threads": 8,
+        }
+        if os.path.isfile(self.config_path):
+            try:
+                with open(self.config_path, "r", encoding="utf-8") as fp:
+                    loaded = json.load(fp)
+                    default_cfg.update(loaded)
+            except Exception:
+                pass
+        # If stored root_dir doesn't exist (e.g. migrated from macOS to Windows), reset to OS default
+        if not os.path.isdir(default_cfg.get("root_dir", "")):
+            default_cfg["root_dir"] = default_videos_dir()
+        return default_cfg
+
+    def save_config(self, updates: Dict[str, Any]) -> Dict[str, Any]:
+        if "root_dir" in updates and updates["root_dir"] and os.path.isdir(updates["root_dir"]):
+            rd = os.path.normpath(updates["root_dir"])
+            updates["root_dir"] = rd
+            rec = [d for d in self.config.get("recent_dirs", []) if d != rd and os.path.isdir(d)]
+            rec.insert(0, rd)
+            updates["recent_dirs"] = rec[:8]
+        self.config.update(updates)
+        tmp = self.config_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fp:
+            json.dump(self.config, fp, ensure_ascii=False, indent=2)
+        os.replace(tmp, self.config_path)
+        return self.config
+
+    def _load_cache(self, meta_path: str, vecs_path: str) -> Tuple[Dict[str, Any], Dict[str, np.ndarray]]:
+        meta = {}
+        vecs = {}
+        if os.path.isfile(meta_path):
+            try:
+                with open(meta_path, "r", encoding="utf-8") as fp:
+                    meta = json.load(fp)
+            except Exception:
+                meta = {}
+        if os.path.isfile(vecs_path):
+            try:
+                with np.load(vecs_path) as data:
+                    vecs = {k: data[k] for k in data.files}
+            except Exception:
+                vecs = {}
+        return meta, vecs
+
+    def _save_cache(self, meta_path: str, vecs_path: str, meta: Dict[str, Any], vecs: Dict[str, np.ndarray]):
+        tmp_m = meta_path + ".tmp"
+        with open(tmp_m, "w", encoding="utf-8") as fp:
+            json.dump(meta, fp, ensure_ascii=False, indent=2)
+        os.replace(tmp_m, meta_path)
+
+        tmp_v = vecs_path[:-4] + "_tmp.npz"
+        np.savez(tmp_v, **vecs)
+        os.replace(tmp_v, vecs_path)
+
+    def _get_model(self):
+        with self._model_lock:
+            if self._model is None:
+                from insightface.app import FaceAnalysis
+                providers = select_onnx_providers()
+                app = FaceAnalysis(
+                    name="buffalo_l",
+                    root=self.model_root,
+                    providers=providers,
+                )
+                app.prepare(ctx_id=0, det_size=(640, 640))
+                self._model = app
+            return self._model
+
+    def get_folder_role(self, folder: str) -> str:
+        _, leaf = split_category_and_name(folder)
+        males = set(self.config.get("male_folders", []))
+        duals = set(self.config.get("dual_folders", []))
+        if folder in males or leaf in males:
+            return "male"
+        if folder in duals or leaf in duals or " & " in leaf:
+            return "dual"
+        return "female"
+
+    def set_folder_role(self, root_dir: str, folder: str, role: str):
+        males = set(self.config.get("male_folders", []))
+        duals = set(self.config.get("dual_folders", []))
+        males.discard(folder)
+        duals.discard(folder)
+        if role == "male":
+            males.add(folder)
+        elif role == "dual":
+            duals.add(folder)
+        self.save_config({
+            "male_folders": sorted(males),
+            "dual_folders": sorted(duals),
+        })
+        ref_key = self._ref_key(root_dir, folder)
+        if ref_key in self.ref_meta:
+            del self.ref_meta[ref_key]
+            self._save_cache(self.ref_meta_path, self.ref_vecs_path, self.ref_meta, self.ref_vecs)
+
+    def migrate_renamed_folder(self, root_dir: str, old_name: str, new_name: str):
+        for key in ("male_folders", "dual_folders"):
+            lst = self.config.get(key, [])
+            if old_name in lst:
+                lst = [new_name if x == old_name else x for x in lst]
+                self.config[key] = sorted(set(lst))
+        self.save_config({})
+
+        old_key = self._ref_key(root_dir, old_name)
+        new_key = self._ref_key(root_dir, new_name)
+        if old_key in self.ref_meta:
+            entry = self.ref_meta.pop(old_key)
+            entry["folder"] = new_name
+            self.ref_meta[new_key] = entry
+            self._save_cache(self.ref_meta_path, self.ref_vecs_path, self.ref_meta, self.ref_vecs)
+
+    def _ref_key(self, root_dir: str, folder: str) -> str:
+        return f"{os.path.realpath(root_dir)}::{folder}"
+
+    def _folder_signature(self, folder_path: str, role: str) -> str:
+        vids = list_videos_in_dir(folder_path)
+        imgs = list_reference_images_in_dir(folder_path)
+        items = []
+        for v in vids:
+            p = os.path.join(folder_path, v)
+            try:
+                st = os.stat(p)
+                items.append(f"{v}|{st.st_size}|{int(st.st_mtime)}")
+            except OSError:
+                pass
+        for img_p in imgs:
+            try:
+                st = os.stat(img_p)
+                items.append(f"I:{os.path.basename(img_p)}|{st.st_size}|{int(st.st_mtime)}")
+            except OSError:
+                pass
+        return md5_short(role + "::" + ";".join(items))
+
+    def _target_key(self, path: str) -> str:
+        return os.path.realpath(path)
+
+    def _target_signature(self, path: str) -> str:
+        st = os.stat(path)
+        return f"{st.st_size}_{int(st.st_mtime)}"
+
+    def _extract_faces_from_image(self, app, img_path: str, min_score: float = 0.55, min_size: int = 36):
+        img = imread_unicode(img_path)
+        if img is None:
+            return []
+        # Resize very large photos down to max 1280px
+        h, w = img.shape[:2]
+        if max(h, w) > 1280:
+            scale = 1280.0 / max(h, w)
+            img = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+        faces = app.get(img)
+        records = []
+        for face in faces:
+            score = float(face.det_score)
+            if score < min_score:
+                continue
+            x1, y1, x2, y2 = face.bbox
+            fw, fh = x2 - x1, y2 - y1
+            if min(fw, fh) < min_size:
+                continue
+            records.append({
+                "emb": normalize(face.embedding.astype(np.float32)),
+                "score": score,
+                "video": f"PHOTO::{os.path.basename(img_path)}",
+                "gender": int(getattr(face, "gender", -1)),
+                "size": float(min(fw, fh)),
+                "bbox": [float(x1), float(y1), float(x2), float(y2)],
+                "img": img,
+                "is_photo": True,
+                "weight": 1.6,
+            })
+        return records
+
+    def _extract_faces_from_video(
+        self,
+        app,
+        path: str,
+        video_name: str,
+        n_frames: int,
+        pool: ThreadPoolExecutor,
+        min_score: float = 0.62,
+        min_size: int = 44,
+    ):
+        frames = sample_video_frames(path, n_frames, pool)
+        records = []
+        for img in frames:
+            if self._cancel_event.is_set():
+                break
+            faces = app.get(img)
+            for face in faces:
+                score = float(face.det_score)
+                if score < min_score:
+                    continue
+                x1, y1, x2, y2 = face.bbox
+                w, h = x2 - x1, y2 - y1
+                if min(w, h) < min_size:
+                    continue
+                emb = normalize(face.embedding.astype(np.float32))
+                gender = int(getattr(face, "gender", -1))
+                records.append({
+                    "emb": emb,
+                    "score": score,
+                    "video": video_name,
+                    "gender": gender,
+                    "size": float(min(w, h)),
+                    "bbox": [float(x1), float(y1), float(x2), float(y2)],
+                    "img": img,
+                    "is_photo": False,
+                    "weight": 1.0,
+                })
+        return records, len(frames)
+
+    def _index_single_ref_folder(self, app, root_dir: str, folder: str, pool: ThreadPoolExecutor, force: bool = False) -> bool:
+        folder_path = folder_to_abs(root_dir, folder)
+        vids = list_videos_in_dir(folder_path)
+        ref_imgs = list_reference_images_in_dir(folder_path)
+        role = self.get_folder_role(folder)
+        sig = self._folder_signature(folder_path, role)
+        ref_key = self._ref_key(root_dir, folder)
+
+        cached = self.ref_meta.get(ref_key)
+        if not force and cached and cached.get("sig") == sig:
+            vec_ok = all(cid in self.ref_vecs for cid in cached.get("vec_keys", []))
+            av_ok = all(os.path.isfile(os.path.join(self.avatar_dir, a)) for a in cached.get("avatars", []))
+            if vec_ok and av_ok:
+                return False
+
+        if not vids and not ref_imgs:
+            self.ref_meta[ref_key] = {
+                "folder": folder,
+                "role": role,
+                "sig": sig,
+                "video_count": 0,
+                "photo_count": 0,
+                "videos_sampled": 0,
+                "total_faces": 0,
+                "clusters": [],
+                "vec_keys": [],
+                "avatars": [],
+                "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            return True
+
+        all_recs = []
+        for img_p in ref_imgs[:10]:
+            all_recs.extend(self._extract_faces_from_image(app, img_p))
+
+        candidates = list(vids)
+        if len(candidates) > 5:
+            idxs = np.linspace(0, len(candidates) - 1, 5, dtype=int)
+            selected = [candidates[i] for i in idxs]
+        else:
+            selected = candidates
+
+        if selected:
+            n_frames = 30 if len(selected) == 1 else (16 if len(selected) <= 3 else 12)
+            for vid in selected:
+                if self._cancel_event.is_set():
+                    return False
+                recs, _ = self._extract_faces_from_video(
+                    app, os.path.join(folder_path, vid), vid, n_frames, pool, min_score=0.64, min_size=48
+                )
+                all_recs.extend(recs)
+
+        expected_gender = 1 if role == "male" else 0
+        gender_recs = [r for r in all_recs if r["gender"] == expected_gender]
+        used_fallback = False
+        if len(gender_recs) < 1 and len(all_recs) >= 1:
+            gender_recs = all_recs
+            used_fallback = True
+        elif len(gender_recs) < 3 and len(all_recs) >= 3 and not ref_imgs:
+            gender_recs = all_recs
+            used_fallback = True
+
+        clusters = cluster_faces(gender_recs, sim_thresh=0.45)
+        clusters.sort(
+            key=lambda c: (
+                any(r.get("is_photo") for r in c["records"]),
+                len(c["videos"]),
+                len(c["records"]),
+                c["mean_score"],
+            ),
+            reverse=True,
+        )
+        keep_n = 2 if role == "dual" else 1
+        top_clusters = clusters[:keep_n]
+
+        key_hash = md5_short(ref_key)
+        vec_keys = []
+        avatars = []
+        cluster_meta = []
+
+        max_av_per_cl = 2 if role == "dual" else 4
+        for ci, cl in enumerate(top_clusters):
+            ckey = f"ref_{key_hash}_c{ci}"
+            rkey = f"ref_{key_hash}_r{ci}"
+            self.ref_vecs[ckey] = cl["centroid"]
+            self.ref_vecs[rkey] = cl["rep_embs"]
+            vec_keys.extend([ckey, rkey])
+
+            cl_avatars = []
+            for ai, rec in enumerate(cl["best_records"][:max_av_per_cl]):
+                av_name = f"ref_{key_hash}_{ci}_{ai}.jpg"
+                av_path = os.path.join(self.avatar_dir, av_name)
+                if crop_face_avatar(rec["img"], rec["bbox"], av_path):
+                    cl_avatars.append(av_name)
+                    avatars.append(av_name)
+
+            cluster_meta.append({
+                "c_key": ckey,
+                "r_key": rkey,
+                "faces": len(cl["records"]),
+                "videos": len(cl["videos"]),
+                "avatar": cl_avatars[0] if cl_avatars else None,
+                "avatars": cl_avatars,
+            })
+
+        self.ref_meta[ref_key] = {
+            "folder": folder,
+            "role": role,
+            "sig": sig,
+            "video_count": len(vids),
+            "photo_count": len(ref_imgs),
+            "videos_sampled": len(selected),
+            "total_faces": len(gender_recs),
+            "fallback": used_fallback,
+            "clusters": cluster_meta,
+            "vec_keys": vec_keys,
+            "avatars": avatars,
+            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        return True
+
+    def index_folder_sync(self, root_dir: str, folder: str) -> Dict[str, Any]:
+        """Synchronously index a single folder (fast when indexing uploaded reference photos)."""
+        app = self._get_model()
+        pool = ThreadPoolExecutor(max_workers=4)
+        try:
+            self._index_single_ref_folder(app, root_dir, folder, pool, force=True)
+            self._save_cache(self.ref_meta_path, self.ref_vecs_path, self.ref_meta, self.ref_vecs)
+            rk = self._ref_key(root_dir, folder)
+            return self.ref_meta.get(rk, {})
+        finally:
+            pool.shutdown(wait=False)
+
+    def _index_single_target_video(self, app, video_info: Dict[str, Any], pool: ThreadPoolExecutor, force: bool = False) -> bool:
+        path = video_info["path"]
+        tkey = self._target_key(path)
+        sig = self._target_signature(path)
+        cached = self.tgt_meta.get(tkey)
+
+        if not force and cached and cached.get("sig") == sig:
+            vec_ok = all(vk in self.tgt_vecs for vk in cached.get("vec_keys", []))
+            av_ok = all(os.path.isfile(os.path.join(self.avatar_dir, a)) for a in cached.get("avatars", []))
+            if vec_ok and av_ok:
+                return False
+
+        recs, n_extracted = self._extract_faces_from_video(
+            app, path, video_info["filename"], n_frames=24, pool=pool, min_score=0.60, min_size=44
+        )
+        if self._cancel_event.is_set():
+            return False
+
+        f_recs = [r for r in recs if r["gender"] == 0]
+        m_recs = [r for r in recs if r["gender"] == 1]
+
+        f_clusters = cluster_faces(f_recs, sim_thresh=0.45)
+        f_clusters.sort(key=lambda c: (len(c["records"]), c["mean_score"]), reverse=True)
+        m_clusters = cluster_faces(m_recs, sim_thresh=0.45)
+        m_clusters.sort(key=lambda c: (len(c["records"]), c["mean_score"]), reverse=True)
+
+        thash = md5_short(tkey)
+        vec_keys = []
+        avatars = []
+
+        def serialize_clusters(cl_list, prefix, limit):
+            out = []
+            for ci, cl in enumerate(cl_list[:limit]):
+                ckey = f"tgt_{thash}_{prefix}_c{ci}"
+                rkey = f"tgt_{thash}_{prefix}_r{ci}"
+                self.tgt_vecs[ckey] = cl["centroid"]
+                self.tgt_vecs[rkey] = cl["rep_embs"]
+                vec_keys.extend([ckey, rkey])
+
+                cl_avatars = []
+                for bi, rec in enumerate(cl["best_records"][: 4 if ci == 0 else 1]):
+                    av_name = f"tgt_{thash}_{prefix}{ci}_{bi}.jpg"
+                    av_path = os.path.join(self.avatar_dir, av_name)
+                    if crop_face_avatar(rec["img"], rec["bbox"], av_path):
+                        cl_avatars.append(av_name)
+                        avatars.append(av_name)
+
+                out.append({
+                    "c_key": ckey,
+                    "r_key": rkey,
+                    "faces": len(cl["records"]),
+                    "avatars": cl_avatars,
+                })
+            return out
+
+        f_meta = serialize_clusters(f_clusters, "f", 3)
+        m_meta = serialize_clusters(m_clusters, "m", 2)
+
+        self.tgt_meta[tkey] = {
+            "path": path,
+            "filename": video_info["filename"],
+            "sig": sig,
+            "frames_extracted": n_extracted,
+            "female_faces": len(f_recs),
+            "male_faces": len(m_recs),
+            "f_clusters": f_meta,
+            "m_clusters": m_meta,
+            "vec_keys": vec_keys,
+            "avatars": avatars,
+            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        return True
+
+    def evaluate_targets(
+        self,
+        root_dir: str,
+        include_root: bool = True,
+        include_unclassified: bool = True,
+        cluster_mode: str = "unmatched",  # unmatched | all
+    ) -> Dict[str, Any]:
+        folders = list_subfolders(root_dir)
+        performer_dirs = folders["performer_dirs"]
+        targets = scan_target_videos(root_dir, include_root, include_unclassified)
+        aliases = self.config.get("aliases", DEFAULT_ALIASES)
+        high_th = float(self.config.get("high_threshold", 0.52))
+        med_th = float(self.config.get("medium_threshold", 0.40))
+        cl_th = float(self.config.get("cluster_threshold", 0.45))
+
+        ref_entries = {}
+        for folder in performer_dirs:
+            rk = self._ref_key(root_dir, folder)
+            rm = self.ref_meta.get(rk)
+            if rm and rm.get("clusters"):
+                ref_entries[folder] = rm
+
+        evaluated = []
+        cluster_candidate_indices = []
+
+        for idx, tinfo in enumerate(targets):
+            fn_match = match_by_filename(tinfo["filename"], performer_dirs, aliases)
+            fn_hint = extract_filename_hint(tinfo["filename"])
+
+            tkey = self._target_key(tinfo["path"])
+            tcache = self.tgt_meta.get(tkey)
+            has_face_data = bool(tcache and tcache.get("sig") == self._target_signature(tinfo["path"]))
+
+            top_candidates = []
+            target_avatars = []
+            female_faces = 0
+            male_faces = 0
+
+            if has_face_data:
+                female_faces = tcache.get("female_faces", 0)
+                male_faces = tcache.get("male_faces", 0)
+                f_cls = tcache.get("f_clusters", [])
+                m_cls = tcache.get("m_clusters", [])
+
+                for cl in f_cls:
+                    for av in cl.get("avatars", []):
+                        if av not in target_avatars and len(target_avatars) < 4:
+                            target_avatars.append(av)
+                if not target_avatars:
+                    for cl in m_cls:
+                        for av in cl.get("avatars", []):
+                            if av not in target_avatars and len(target_avatars) < 4:
+                                target_avatars.append(av)
+
+                female_scores = []
+                eval_f = f_cls if f_cls else m_cls
+                for folder, rm in ref_entries.items():
+                    if rm.get("role") == "male":
+                        continue
+                    best = None
+                    for tc in eval_f:
+                        if tc["c_key"] not in self.tgt_vecs:
+                            continue
+                        tc_c = self.tgt_vecs[tc["c_key"]]
+                        tc_r = self.tgt_vecs[tc["r_key"]]
+                        for rc in rm["clusters"]:
+                            if rc["c_key"] not in self.ref_vecs:
+                                continue
+                            csim, top3, msim = compare_arrays(tc_c, tc_r, self.ref_vecs[rc["c_key"]], self.ref_vecs[rc["r_key"]])
+                            score = 0.65 * csim + 0.35 * top3
+                            if best is None or score > best["score"]:
+                                best = {
+                                    "folder": folder,
+                                    "role": rm.get("role", "female"),
+                                    "score": round(score, 4),
+                                    "centroid_sim": round(csim, 4),
+                                    "top3_sim": round(top3, 4),
+                                    "max_sim": round(msim, 4),
+                                    "matched_faces": tc["faces"],
+                                    "ref_avatar": rc.get("avatar"),
+                                    "ref_avatars": rm.get("avatars", []) or ([rc.get("avatar")] if rc.get("avatar") else []),
+                                }
+                    if best:
+                        female_scores.append(best)
+
+                male_scores = []
+                for folder, rm in ref_entries.items():
+                    if rm.get("role") != "male":
+                        continue
+                    best = None
+                    for tc in m_cls:
+                        if tc["c_key"] not in self.tgt_vecs:
+                            continue
+                        tc_c = self.tgt_vecs[tc["c_key"]]
+                        tc_r = self.tgt_vecs[tc["r_key"]]
+                        for rc in rm["clusters"]:
+                            if rc["c_key"] not in self.ref_vecs:
+                                continue
+                            csim, top3, msim = compare_arrays(tc_c, tc_r, self.ref_vecs[rc["c_key"]], self.ref_vecs[rc["r_key"]])
+                            score = 0.65 * csim + 0.35 * top3
+                            if best is None or score > best["score"]:
+                                best = {
+                                    "folder": folder,
+                                    "role": "male",
+                                    "score": round(score, 4),
+                                    "centroid_sim": round(csim, 4),
+                                    "top3_sim": round(top3, 4),
+                                    "max_sim": round(msim, 4),
+                                    "matched_faces": tc["faces"],
+                                    "ref_avatar": rc.get("avatar"),
+                                    "ref_avatars": rm.get("avatars", []) or ([rc.get("avatar")] if rc.get("avatar") else []),
+                                }
+                    if best:
+                        male_scores.append(best)
+
+                female_scores.sort(key=lambda x: x["score"], reverse=True)
+                male_scores.sort(key=lambda x: x["score"], reverse=True)
+
+                top_candidates = female_scores[:3]
+                if male_scores and male_scores[0]["centroid_sim"] >= med_th:
+                    top_candidates.append(male_scores[0])
+                    top_candidates.sort(key=lambda x: x["score"], reverse=True)
+                    top_candidates = top_candidates[:3]
+
+            best_face = top_candidates[0] if top_candidates else None
+            best_sim = best_face["centroid_sim"] if best_face else 0.0
+
+            confidence = "unscanned" if not has_face_data else "none"
+            recommended_folder = ""
+            match_source = ""
+
+            if fn_match:
+                recommended_folder = fn_match["folder"]
+                match_source = fn_match["reason"]
+                confidence = "high"
+                if not any(c["folder"] == recommended_folder for c in top_candidates):
+                    ref_av = None
+                    if recommended_folder in ref_entries and ref_entries[recommended_folder]["clusters"]:
+                        ref_av = ref_entries[recommended_folder]["clusters"][0].get("avatar")
+                    top_candidates.insert(0, {
+                        "folder": recommended_folder,
+                        "role": self.get_folder_role(recommended_folder),
+                        "score": 1.0,
+                        "centroid_sim": 1.0,
+                        "top3_sim": 1.0,
+                        "max_sim": 1.0,
+                        "matched_faces": 0,
+                        "ref_avatar": ref_av,
+                        "ref_avatars": ref_entries[recommended_folder].get("avatars", []) if recommended_folder in ref_entries else [],
+                        "by_filename": True,
+                    })
+                    top_candidates = top_candidates[:3]
+            elif best_face and best_sim >= high_th:
+                recommended_folder = best_face["folder"]
+                role_tag = "男主脸" if best_face["role"] == "male" else "人脸"
+                match_source = f"{role_tag}高置信命中 ({int(best_sim * 100)}%)"
+                confidence = "high"
+            elif best_face and best_sim >= med_th:
+                recommended_folder = best_face["folder"]
+                match_source = f"疑似匹配 ({int(best_sim * 100)}%，建议肉眼复核)"
+                confidence = "medium"
+            else:
+                if has_face_data:
+                    confidence = "none"
+
+            if has_face_data and (cluster_mode == "all" or confidence == "none"):
+                cluster_candidate_indices.append(idx)
+
+            evaluated.append({
+                "id": md5_short(tinfo["path"]),
+                **tinfo,
+                "has_face_data": has_face_data,
+                "female_faces": female_faces,
+                "male_faces": male_faces,
+                "avatars": target_avatars,
+                "filename_match": fn_match,
+                "filename_hint": fn_hint,
+                "top_candidates": top_candidates,
+                "best_sim": best_sim,
+                "confidence": confidence,
+                "recommended_folder": recommended_folder,
+                "match_source": match_source,
+                "cluster_group_id": None,
+            })
+
+        # Unsupervised pairwise face clustering
+        cluster_groups = []
+        parent = {i: i for i in cluster_candidate_indices}
+
+        def find(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        def union(a, b):
+            ra, rb = find(a), find(b)
+            if ra != rb:
+                parent[rb] = ra
+
+        edge_sims: Dict[Tuple[int, int], float] = {}
+        for pos_a in range(len(cluster_candidate_indices)):
+            i = cluster_candidate_indices[pos_a]
+            ti_cache = self.tgt_meta.get(self._target_key(evaluated[i]["path"]))
+            if not ti_cache:
+                continue
+            ci_list = ti_cache.get("f_clusters", [])[:2] or ti_cache.get("m_clusters", [])[:1]
+            if not ci_list:
+                continue
+            for pos_b in range(pos_a + 1, len(cluster_candidate_indices)):
+                j = cluster_candidate_indices[pos_b]
+                tj_cache = self.tgt_meta.get(self._target_key(evaluated[j]["path"]))
+                if not tj_cache:
+                    continue
+                cj_list = tj_cache.get("f_clusters", [])[:2] or tj_cache.get("m_clusters", [])[:1]
+                if not cj_list:
+                    continue
+                best_pair_sim = 0.0
+                for ci in ci_list:
+                    if ci["c_key"] not in self.tgt_vecs:
+                        continue
+                    for cj in cj_list:
+                        if cj["c_key"] not in self.tgt_vecs:
+                            continue
+                        csim, top3, _ = compare_arrays(
+                            self.tgt_vecs[ci["c_key"]],
+                            self.tgt_vecs[ci["r_key"]],
+                            self.tgt_vecs[cj["c_key"]],
+                            self.tgt_vecs[cj["r_key"]],
+                        )
+                        if csim >= cl_th or (csim >= cl_th - 0.05 and top3 >= cl_th + 0.05):
+                            if csim > best_pair_sim:
+                                best_pair_sim = csim
+                if best_pair_sim > 0:
+                    union(i, j)
+                    edge_sims[(i, j)] = best_pair_sim
+
+        comp_map: Dict[int, List[int]] = {}
+        for i in cluster_candidate_indices:
+            r = find(i)
+            comp_map.setdefault(r, []).append(i)
+
+        group_num = 1
+        # In "all" mode (zero-preset clustering), include multi-video groups first; also include solo videos with faces!
+        min_group_size = 1 if (cluster_mode == "all" and len(ref_entries) == 0) else 2
+        for root_idx, members in sorted(comp_map.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+            if len(members) < min_group_size:
+                continue
+            # Skip solo videos that have zero avatars in all mode
+            if len(members) == 1 and not evaluated[members[0]]["avatars"]:
+                continue
+            gid = f"group_{group_num}"
+            sims = [edge_sims[(a, b)] for a in members for b in members if (a, b) in edge_sims]
+            avg_sim = round(float(np.mean(sims)), 3) if sims else 1.0
+            rep_avatars = []
+            member_ids = []
+            rec_names = [evaluated[mi]["recommended_folder"] for mi in members if evaluated[mi]["recommended_folder"]]
+            suggested = rec_names[0] if rec_names else f"人物组-{group_num}"
+
+            for mi in members:
+                evaluated[mi]["cluster_group_id"] = gid
+                if evaluated[mi]["confidence"] == "none" and len(members) >= 2:
+                    evaluated[mi]["confidence"] = "clustered"
+                    evaluated[mi]["match_source"] = f"同人聚类组 #{group_num} (组内相似度 {int(avg_sim * 100)}%)"
+                member_ids.append(evaluated[mi]["id"])
+                for av in evaluated[mi]["avatars"]:
+                    if av not in rep_avatars and len(rep_avatars) < 4:
+                        rep_avatars.append(av)
+
+            cluster_groups.append({
+                "group_id": gid,
+                "label": f"人物组 #{group_num}" if len(members) >= 2 else f"独立人物 #{group_num}",
+                "suggested_name": suggested,
+                "avg_sim": avg_sim,
+                "is_solo": len(members) == 1,
+                "avatars": rep_avatars,
+                "member_ids": member_ids,
+                "members": [
+                    {
+                        "id": evaluated[mi]["id"],
+                        "path": evaluated[mi]["path"],
+                        "filename": evaluated[mi]["filename"],
+                        "bucket": evaluated[mi]["bucket"],
+                        "size_mb": evaluated[mi]["size_mb"],
+                        "avatars": evaluated[mi]["avatars"],
+                    }
+                    for mi in members
+                ],
+            })
+            group_num += 1
+
+        stats = {
+            "total": len(evaluated),
+            "high": sum(1 for x in evaluated if x["confidence"] == "high"),
+            "medium": sum(1 for x in evaluated if x["confidence"] == "medium"),
+            "clustered": sum(1 for x in evaluated if x["confidence"] == "clustered"),
+            "none": sum(1 for x in evaluated if x["confidence"] == "none"),
+            "unscanned": sum(1 for x in evaluated if x["confidence"] == "unscanned"),
+            "performer_dirs_count": len(performer_dirs),
+            "indexed_refs_count": len(ref_entries),
+            "cluster_groups_count": len(cluster_groups),
+        }
+
+        return {
+            "root_dir": root_dir,
+            "performer_dirs": performer_dirs,
+            "unclassified_dirs": folders["unclassified_dirs"],
+            "categories": folders.get("categories", []),
+            "cluster_mode": cluster_mode,
+            "stats": stats,
+            "cluster_groups": cluster_groups,
+            "items": evaluated,
+        }
+
+    def get_library_overview(self, root_dir: str) -> Dict[str, Any]:
+        folders = list_subfolders(root_dir)
+        out = []
+        for folder in folders["performer_dirs"]:
+            fpath = folder_to_abs(root_dir, folder)
+            cat, leaf = split_category_and_name(folder)
+            vids = list_videos_in_dir(fpath)
+            imgs = list_reference_images_in_dir(fpath)
+            role = self.get_folder_role(folder)
+            rk = self._ref_key(root_dir, folder)
+            rm = self.ref_meta.get(rk)
+            sig = self._folder_signature(fpath, role)
+            indexed = bool(rm and rm.get("sig") == sig and rm.get("clusters"))
+            stale = bool(rm and rm.get("sig") != sig)
+            avatars = rm.get("avatars", []) if rm else []
+            out.append({
+                "folder": folder,
+                "category": cat,
+                "name": leaf,
+                "path": fpath,
+                "role": role,
+                "video_count": len(vids),
+                "photo_count": len(imgs),
+                "indexed": indexed,
+                "stale": stale,
+                "total_faces": rm.get("total_faces", 0) if rm else 0,
+                "avatars": avatars,
+                "updated_at": rm.get("updated_at") if rm else None,
+            })
+        return {
+            "folders": out,
+            "categories": folders.get("categories", []),
+        }
+
+    def remove_ref_cache(self, root_dir: str, folder: str):
+        rk = self._ref_key(root_dir, folder)
+        if rk in self.ref_meta:
+            del self.ref_meta[rk]
+            self._save_cache(self.ref_meta_path, self.ref_vecs_path, self.ref_meta, self.ref_vecs)
+
+    def merge_ref_caches(self, root_dir: str, src_folder: str, dst_folder: str):
+        """
+        Preserve dst_folder's avatar/embeddings and merge src_folder's cached embeddings
+        into dst_folder instantly, updating signature so dst_folder stays 'indexed'.
+        """
+        src_key = self._ref_key(root_dir, src_folder)
+        dst_key = self._ref_key(root_dir, dst_folder)
+        src_meta = self.ref_meta.pop(src_key, None)
+        dst_meta = self.ref_meta.get(dst_key)
+
+        dst_path = folder_to_abs(root_dir, dst_folder)
+        vids = list_videos_in_dir(dst_path)
+        imgs = list_reference_images_in_dir(dst_path)
+        role = self.get_folder_role(dst_folder)
+        new_sig = self._folder_signature(dst_path, role)
+
+        primary = dst_meta if (dst_meta and dst_meta.get("clusters")) else src_meta
+        secondary = src_meta if primary is dst_meta else dst_meta
+
+        if primary and primary.get("clusters"):
+            key_hash = md5_short(dst_key)
+            new_clusters = []
+            new_vec_keys = []
+            new_avatars = []
+
+            for ci, pcl in enumerate(primary["clusters"]):
+                pc_key = pcl.get("c_key")
+                pr_key = pcl.get("r_key")
+                if pc_key not in self.ref_vecs or pr_key not in self.ref_vecs:
+                    continue
+                c_vec = self.ref_vecs[pc_key].astype(np.float32)
+                r_mat = self.ref_vecs[pr_key].astype(np.float32)
+                total_f = int(pcl.get("faces", len(r_mat)))
+
+                sec_avs = []
+                if secondary and secondary.get("clusters") and ci < len(secondary["clusters"]):
+                    scl = secondary["clusters"][ci]
+                    sc_key = scl.get("c_key")
+                    sr_key = scl.get("r_key")
+                    if sc_key in self.ref_vecs and sr_key in self.ref_vecs:
+                        sc_vec = self.ref_vecs[sc_key].astype(np.float32)
+                        sr_mat = self.ref_vecs[sr_key].astype(np.float32)
+                        w_p = max(1, total_f) * (2.0 if primary.get("photo_count", 0) > 0 else 1.0)
+                        w_s = max(1, int(scl.get("faces", len(sr_mat))))
+                        c_vec = normalize(c_vec * w_p + sc_vec * w_s)
+                        combined = np.concatenate([r_mat, sr_mat], axis=0)
+                        sims = combined @ c_vec
+                        order = np.argsort(sims)[::-1][:20]
+                        r_mat = combined[order].astype(np.float32)
+                        total_f += int(scl.get("faces", 0))
+                    sec_avs = scl.get("avatars") or ([scl.get("avatar")] if scl.get("avatar") else [])
+
+                new_ckey = f"ref_{key_hash}_c{ci}"
+                new_rkey = f"ref_{key_hash}_r{ci}"
+                self.ref_vecs[new_ckey] = c_vec
+                self.ref_vecs[new_rkey] = r_mat
+                new_vec_keys.extend([new_ckey, new_rkey])
+
+                # Combine primary avatars (first!) + secondary avatars up to 4
+                pri_avs = pcl.get("avatars") or ([pcl.get("avatar")] if pcl.get("avatar") else [])
+                merged_avs = []
+                for av in pri_avs + sec_avs:
+                    if av and av not in merged_avs and os.path.isfile(os.path.join(self.avatar_dir, av)):
+                        merged_avs.append(av)
+                    if len(merged_avs) >= 4:
+                        break
+                new_avatars.extend([a for a in merged_avs if a not in new_avatars])
+
+                new_clusters.append({
+                    "c_key": new_ckey,
+                    "r_key": new_rkey,
+                    "faces": total_f,
+                    "videos": len(vids),
+                    "avatar": merged_avs[0] if merged_avs else None,
+                    "avatars": merged_avs,
+                })
+
+            self.ref_meta[dst_key] = {
+                "folder": dst_folder,
+                "role": role,
+                "sig": new_sig,
+                "video_count": len(vids),
+                "photo_count": len(imgs),
+                "videos_sampled": min(len(vids), 5),
+                "total_faces": sum(c["faces"] for c in new_clusters),
+                "fallback": False,
+                "clusters": new_clusters,
+                "vec_keys": new_vec_keys,
+                "avatars": new_avatars,
+                "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+
+        self._save_cache(self.ref_meta_path, self.ref_vecs_path, self.ref_meta, self.ref_vecs)
+
+    def find_similar_library_folders(
+        self,
+        root_dir: str,
+        target_folder: Optional[str] = None,
+        min_sim: float = 0.42,
+    ) -> List[Dict[str, Any]]:
+        """
+        Compare indexed performer folders against each other to find same-person folders
+        (e.g. a newly photo-created folder vs an existing '_待命名演员-1' folder).
+        If target_folder is given, returns Top-5 matches for that specific folder regardless of min_sim.
+        """
+        folders = list_subfolders(root_dir)["performer_dirs"]
+        entries = []
+        for folder in folders:
+            rk = self._ref_key(root_dir, folder)
+            rm = self.ref_meta.get(rk)
+            if not rm or not rm.get("clusters"):
+                continue
+            valid_cls = [
+                c for c in rm["clusters"]
+                if c.get("c_key") in self.ref_vecs and c.get("r_key") in self.ref_vecs
+            ]
+            if not valid_cls:
+                continue
+            fpath = folder_to_abs(root_dir, folder)
+            entries.append({
+                "folder": folder,
+                "role": rm.get("role", "female"),
+                "video_count": len(list_videos_in_dir(fpath)),
+                "photo_count": len(list_reference_images_in_dir(fpath)),
+                "avatars": rm.get("avatars", []),
+                "clusters": valid_cls,
+            })
+
+        def pair_sim(a, b):
+            best = None
+            for ca in a["clusters"]:
+                for cb in b["clusters"]:
+                    csim, top3, msim = compare_arrays(
+                        self.ref_vecs[ca["c_key"]],
+                        self.ref_vecs[ca["r_key"]],
+                        self.ref_vecs[cb["c_key"]],
+                        self.ref_vecs[cb["r_key"]],
+                    )
+                    score = 0.65 * csim + 0.35 * top3
+                    if best is None or score > best["score"]:
+                        best = {
+                            "score": round(score, 4),
+                            "centroid_sim": round(csim, 4),
+                            "top3_sim": round(top3, 4),
+                            "max_sim": round(msim, 4),
+                        }
+            return best
+
+        def role_compatible(ra: str, rb: str) -> bool:
+            if ra == "male" or rb == "male":
+                return ra == rb
+            return True
+
+        results = []
+        if target_folder:
+            src = next((e for e in entries if e["folder"] == target_folder), None)
+            if not src:
+                return []
+            for other in entries:
+                if other["folder"] == target_folder:
+                    continue
+                if not role_compatible(src["role"], other["role"]):
+                    continue
+                sim = pair_sim(src, other)
+                if sim:
+                    results.append({
+                        "folder_a": src["folder"],
+                        "folder_b": other["folder"],
+                        "a_videos": src["video_count"],
+                        "a_photos": src["photo_count"],
+                        "a_avatar": src["avatars"][0] if src["avatars"] else None,
+                        "a_avatars": src["avatars"],
+                        "b_videos": other["video_count"],
+                        "b_photos": other["photo_count"],
+                        "b_avatar": other["avatars"][0] if other["avatars"] else None,
+                        "b_avatars": other["avatars"],
+                        **sim,
+                    })
+            results.sort(key=lambda x: x["score"], reverse=True)
+            return results[:5]
+
+        # All-pairs scan
+        for i in range(len(entries)):
+            for j in range(i + 1, len(entries)):
+                a, b = entries[i], entries[j]
+                if not role_compatible(a["role"], b["role"]):
+                    continue
+                sim = pair_sim(a, b)
+                if sim and (sim["centroid_sim"] >= min_sim or (sim["centroid_sim"] >= min_sim - 0.05 and sim["top3_sim"] >= min_sim + 0.06)):
+                    # Put the better-named folder (not starting with _) first as preferred target
+                    a_unnamed = split_category_and_name(a["folder"])[1].startswith("_")
+                    b_unnamed = split_category_and_name(b["folder"])[1].startswith("_")
+                    if a_unnamed and not b_unnamed:
+                        a, b = b, a
+                    results.append({
+                        "folder_a": a["folder"],
+                        "folder_b": b["folder"],
+                        "a_videos": a["video_count"],
+                        "a_photos": a["photo_count"],
+                        "a_avatar": a["avatars"][0] if a["avatars"] else None,
+                        "a_avatars": a["avatars"],
+                        "b_videos": b["video_count"],
+                        "b_photos": b["photo_count"],
+                        "b_avatar": b["avatars"][0] if b["avatars"] else None,
+                        "b_avatars": b["avatars"],
+                        **sim,
+                    })
+        results.sort(key=lambda x: x["score"], reverse=True)
+        return results
+
+    def start_analysis_job(
+        self,
+        root_dir: str,
+        mode: str = "incremental",
+        include_root: bool = True,
+        include_unclassified: bool = True,
+        target_folder: Optional[str] = None,
+    ) -> bool:
+        with self._job_lock:
+            if self.job_state["status"] == "running":
+                return False
+            self._cancel_event.clear()
+            self.job_state = {
+                "status": "running",
+                "phase": "loading",
+                "message": "正在加载本地 InsightFace 模型...",
+                "current": 0,
+                "total": 0,
+                "started_at": time.time(),
+                "finished_at": None,
+                "error": None,
+            }
+            th = threading.Thread(
+                target=self._run_job,
+                args=(root_dir, mode, include_root, include_unclassified, target_folder),
+                daemon=True,
+            )
+            th.start()
+            return True
+
+    def cancel_job(self):
+        self._cancel_event.set()
+
+    def _run_job(
+        self,
+        root_dir: str,
+        mode: str,
+        include_root: bool,
+        include_unclassified: bool,
+        target_folder: Optional[str],
+    ):
+        pool = ThreadPoolExecutor(max_workers=6)
+        try:
+            app = self._get_model()
+
+            if mode == "refresh_one_ref" and target_folder:
+                self.job_state.update({
+                    "phase": "refs",
+                    "message": f"正在刷新演员特征：{target_folder}",
+                    "current": 0,
+                    "total": 1,
+                })
+                self._index_single_ref_folder(app, root_dir, target_folder, pool, force=True)
+                self._save_cache(self.ref_meta_path, self.ref_vecs_path, self.ref_meta, self.ref_vecs)
+                self.job_state.update({
+                    "status": "done",
+                    "phase": "done",
+                    "message": f"已完成「{target_folder}」特征刷新",
+                    "current": 1,
+                    "total": 1,
+                    "finished_at": time.time(),
+                })
+                return
+
+            folders = list_subfolders(root_dir)
+            performer_dirs = folders["performer_dirs"]
+            force_refs = (mode == "rebuild_refs")
+
+            # Phase 1: Reference Library (skipped automatically if zero folders or cluster_only mode)
+            if mode != "cluster_only" and performer_dirs:
+                self.job_state.update({
+                    "phase": "refs",
+                    "message": f"正在检查/提取 {len(performer_dirs)} 个演员目录特征...",
+                    "current": 0,
+                    "total": len(performer_dirs),
+                })
+                ref_changed = False
+                for idx, folder in enumerate(performer_dirs, 1):
+                    if self._cancel_event.is_set():
+                        break
+                    self.job_state.update({
+                        "current": idx,
+                        "message": f"[演员库 {idx}/{len(performer_dirs)}] {folder}",
+                    })
+                    updated = self._index_single_ref_folder(app, root_dir, folder, pool, force=force_refs)
+                    if updated:
+                        ref_changed = True
+                        if idx % 5 == 0:
+                            self._save_cache(self.ref_meta_path, self.ref_vecs_path, self.ref_meta, self.ref_vecs)
+
+                if ref_changed:
+                    self._save_cache(self.ref_meta_path, self.ref_vecs_path, self.ref_meta, self.ref_vecs)
+
+            if self._cancel_event.is_set():
+                self.job_state.update({
+                    "status": "cancelled",
+                    "message": "任务已取消（已提取的特征已自动缓存）",
+                    "finished_at": time.time(),
+                })
+                return
+
+            if mode == "rebuild_refs":
+                self.job_state.update({
+                    "status": "done",
+                    "phase": "done",
+                    "message": f"已重建 {len(performer_dirs)} 个演员目录特征库",
+                    "finished_at": time.time(),
+                })
+                return
+
+            # Phase 2: Target videos
+            targets = scan_target_videos(root_dir, include_root, include_unclassified)
+            self.job_state.update({
+                "phase": "targets",
+                "message": f"正在扫描 {len(targets)} 部待分类影片...",
+                "current": 0,
+                "total": len(targets),
+            })
+            tgt_changed = False
+            for idx, tinfo in enumerate(targets, 1):
+                if self._cancel_event.is_set():
+                    break
+                self.job_state.update({
+                    "current": idx,
+                    "message": f"[待分类影片 {idx}/{len(targets)}] {tinfo['filename'][:45]}",
+                })
+                updated = self._index_single_target_video(app, tinfo, pool, force=False)
+                if updated:
+                    tgt_changed = True
+                    if idx % 4 == 0:
+                        self._save_cache(self.tgt_meta_path, self.tgt_vecs_path, self.tgt_meta, self.tgt_vecs)
+
+            if tgt_changed:
+                self._save_cache(self.tgt_meta_path, self.tgt_vecs_path, self.tgt_meta, self.tgt_vecs)
+
+            if self._cancel_event.is_set():
+                self.job_state.update({
+                    "status": "cancelled",
+                    "message": "任务已取消（已扫描结果已缓存）",
+                    "finished_at": time.time(),
+                })
+                return
+
+            elapsed = time.time() - (self.job_state["started_at"] or time.time())
+            self.job_state.update({
+                "status": "done",
+                "phase": "done",
+                "message": f"识别完成！共处理 {len(targets)} 部待分类影片（耗时 {elapsed:.1f}s）",
+                "finished_at": time.time(),
+            })
+        except Exception as e:
+            self.job_state.update({
+                "status": "error",
+                "error": str(e),
+                "message": f"执行出错: {e}",
+                "finished_at": time.time(),
+            })
+        finally:
+            pool.shutdown(wait=False)
