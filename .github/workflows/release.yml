@@ -90,6 +90,10 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: Fetch buffalo_l.zip offline vision model asset
+        run: |
+          curl -fSL "https://github.com/deepinsight/insightface/releases/download/model-zoo/buffalo_l.zip" -o release-assets/buffalo_l.zip
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -108,13 +112,16 @@ jobs:
                 或在访达中右键 `FaceCast.app` → 打开即可。
             - **Windows (64位)**：下载 `FaceCast-Windows-x64.zip` → 完整解压后双击文件夹内的 `FaceCast.exe`（自动打开浏览器，关闭黑色状态窗口或点击页面右上角「退出」即可停止服务）。
 
-            ### 模型说明
-            - 为保持安装包轻巧，约 280 MB 的 `InsightFace buffalo_l` 视觉模型会在首次点击「增量人脸识别」或上传照片时自动下载到本地，之后 100% 离线运行。
-            - 如网络下载慢，也可手动下载 [buffalo_l.zip](https://github.com/deepinsight/insightface/releases/download/model-zoo/buffalo_l.zip) 解压到数据目录的 `models/models/buffalo_l/`。
+            ### 视觉模型说明（`buffalo_l.zip`，可选离线包）
+            - 默认**无需手动下载**：首次点击「增量人脸识别」或上传照片时，程序会自动下载 `buffalo_l.zip`（275 MB）到本地并永久离线复用。
+            - 如自动下载较慢或需纯离线部署，可直接从下方资源栏下载 **`buffalo_l.zip`**，解压使 5 个 `.onnx` 文件位于以下目录即可：
+              - **macOS 免安装版**：`~/Library/Application Support/FaceCast/models/models/buffalo_l/`
+              - **Windows 免安装版**：`FaceCast/data/models/models/buffalo_l/`
+              - **源码版**：`FaceCast/data/models/models/buffalo_l/`
 
             ---
 
             ### English Quick Start
             - **macOS (Apple Silicon):** Download & unzip `FaceCast-macOS-arm64.zip`, run `xattr -cr FaceCast.app` once if Gatekeeper warns, then open `FaceCast.app`.
             - **Windows (x64):** Download & unzip `FaceCast-Windows-x64.zip`, then double-click `FaceCast.exe`.
-            - No Python or FFmpeg installation required. The `buffalo_l` ONNX face model (~280 MB) downloads automatically on first scan and runs 100% offline thereafter.
+            - **Offline Vision Model (`buffalo_l.zip`):** Automatically downloaded on first scan. For offline setups, download `buffalo_l.zip` from the assets below and extract its `.onnx` files into `models/models/buffalo_l/` inside the app's data directory.
