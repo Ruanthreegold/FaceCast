@@ -43,8 +43,9 @@
 
 | 组成模块 | 具体技术 / 模型 | 体积说明 |
 | --- | --- | --- |
-| **项目源码** | Python (FastAPI) + 纯原生 HTML/CSS/JS（共 11 个文件） | **约 140 KB**（极度轻量，开箱即改） |
-| **本地视觉模型** | **InsightFace `buffalo_l`（ONNX）**：<br>• `det_10g` (RetinaFace 人脸检测)<br>• `w600k_r50` (ArcFace ResNet50 512 维特征提取)<br>• `genderage` (性别过滤，自动避开异性配角干扰) | 下载包 **~280 MB**（解压约 **325 MB**）<br>支持 CPU / NVIDIA CUDA / DirectML 本地推理 |
+| **项目源码** | Python (FastAPI) + 纯原生 HTML/CSS/JS（共 11 个文件） | **约 140 KB**（极度轻量，已有 Python 直接跑） |
+| **免安装绿色包（Release）** | 内置 Python 3.11 运行时 + 依赖 + 静态 FFmpeg/FFprobe（不含模型） | macOS **~140 MB** / Windows **~160 MB**（解压双击弹浏览器，不与本机 Python 冲突） |
+| **本地视觉模型** | **InsightFace `buffalo_l`（ONNX）**：<br>• `det_10g` (RetinaFace 人脸检测)<br>• `w600k_r50` (ArcFace ResNet50 512 维特征提取)<br>• `genderage` (性别过滤，自动避开异性配角干扰) | 下载包 **~280 MB**（解压约 **325 MB**，首次自动下载，后续升级软件无需重下）<br>支持 CPU / NVIDIA CUDA / DirectML 本地推理 |
 | **本地特征缓存** | 特征向量（`.npz`）+ `168×168` 裁剪头像（`.jpg`） | 几十位人物仅占 **几 MB**，永久增量复用 |
 
 > **100% 本地隐私保障**：不调用任何云端大模型，不上传任何视频帧、照片或文件名，断网也能完整运行。
@@ -92,15 +93,15 @@
 
 ### 快速开始
 
-#### 方式一：直接下载免安装客户端（推荐小白用户，免装 Python / FFmpeg）
+#### 方式一：直接下载免安装绿色包（推荐小白，免装 Python / FFmpeg）
 
-前往本仓库右侧 **[Releases 页面](https://github.com/Ruanthreegold/FaceCast/releases)** 下载对应系统压缩包：
-- **macOS (Apple Silicon)**：下载 `FaceCast-macOS-arm64.zip` → 解压得到 `FaceCast.app` → 双击启动自动打开浏览器（首次如遇系统未签名提示，终端执行 `xattr -cr FaceCast.app` 即可）。
-- **Windows (64位)**：下载 `FaceCast-Windows-x64.zip` → 解压后直接双击 `FaceCast.exe` 即可打开浏览器使用。
+前往本仓库右侧 **[Releases 页面](https://github.com/Ruanthreegold/FaceCast/releases)** 下载对应系统压缩包（约 140–170 MB，自包含隔离环境，即使本机已装 Python 也不会冲突，依然在系统浏览器中打开使用）：
+- **macOS (Apple Silicon / M1–M4)**：下载 `FaceCast-macOS-arm64.zip` → 解压得到 `FaceCast.app` → 双击启动自动打开浏览器（首次如遇系统未签名提示，右键 → 打开或在终端执行一次 `xattr -cr FaceCast.app` 即可）。
+- **Windows (64位)**：下载 `FaceCast-Windows-x64.zip` → 完整解压后直接双击 `FaceCast.exe` 自动打开浏览器（关闭黑色状态窗或点击页面右上角「退出」即可停止服务）。
 
-#### 方式二：源码运行（极客 / 想要 Windows NVIDIA GPU 加速推荐）
+#### 方式二：源码运行（本机已有 Python / 极客 / 想开 Windows N 卡加速推荐）
 
-前置环境：**Python 3.10 / 3.11**（推荐搭配 [uv](https://github.com/astral-sh/uv)）与 **FFmpeg**。
+源码仅 **~140 KB**，双击脚本会自动创建独立 `.venv` 虚拟环境（不污染系统 Python）。前置环境：**Python 3.10 / 3.11**（推荐搭配 [uv](https://github.com/astral-sh/uv)）与 **FFmpeg**。
 
 #### macOS 启动
 
@@ -182,6 +183,7 @@ FaceCast/
 ### Lightweight Local Vision Stack
 
 - **Source Footprint**: ~140 KB across 11 clean files (zero Node.js / frontend build step, zero Docker).
+- **Standalone Portable Bundles (Releases)**: ~140 MB (macOS arm64) / ~160 MB (Windows x64) — includes isolated Python runtime + dependencies + static FFmpeg/FFprobe (excludes model so app updates stay small; does not conflict with existing Python installs).
 - **Local Vision Model**: InsightFace `buffalo_l` ONNX pack (`RetinaFace det_10g` + `ArcFace ResNet50 w600k_r50` + `genderage`, ~280 MB download / ~325 MB extracted). Runs 100% offline on CPU, NVIDIA CUDA, or Windows DirectML.
 - **Model Download**: Automatically downloaded once to `data/models/models/buffalo_l/` on first run (or manually extracted from [buffalo_l.zip](https://github.com/deepinsight/insightface/releases/download/model-zoo/buffalo_l.zip) for offline machines).
 
