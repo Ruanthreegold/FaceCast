@@ -2,7 +2,7 @@
 
 # FaceCast · 识面
 
-**纯本地 AI 视频人脸识别与自动分类整理工具**  
+**纯本地视觉 AI 视频人脸识别归类工具 —— 给硬盘里散落的小姐姐们一个整整齐齐的家 🏠**  
 **Local AI Video Organizer by Face Recognition — Sort, Cluster & Manage Untitled Videos into Folders**
 
 <p>
@@ -12,7 +12,8 @@
 
 ![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-blue)
 ![Python](https://img.shields.io/badge/Python-3.10%20%7C%203.11-3776AB)
-![AI](https://img.shields.io/badge/Face%20AI-InsightFace%20ArcFace-22c55e)
+![Vision AI](https://img.shields.io/badge/Local%20Vision%20AI-InsightFace%20buffalo__l-22c55e)
+![Lightweight](https://img.shields.io/badge/Source%20Size-~140%20KB-38bdf8)
 ![Privacy](https://img.shields.io/badge/Privacy-100%25%20Offline-a855f7)
 ![License](https://img.shields.io/badge/License-MIT-slate)
 
@@ -26,13 +27,27 @@
 
 ### 为什么需要「识面 FaceCast」？
 
-当你整理大量本地视频（创作者合集、访谈、自媒体素材、或各种无标题 / 乱码 / 机翻中文的影片）时，常见痛点有三个：
+当你整理大量本地视频（创作者合集、自媒体素材、或各种无标题 / 乱码 / 机翻中文的影片）时，常见痛点有三个：
 
 1. **文件名完全没有人物信息**：浏览器插件下载的文件往往只带乱码或机翻标题，传统靠文件名/编号的刮削器直接失效。
 2. **重型媒体库太麻烦**：很多本地媒体管理系统需要部署 Docker、建数据库，只在网页里打标签，**并不会帮你把硬盘上的物理文件夹整理干净**。
 3. **冷启动很痛苦**：一开始根本没建好分类文件夹，面对几十上百个未命名视频，手动打开辨认极耗时。
 
-**识面（FaceCast）** 专注解决这三件事：**100% 本地离线运行、零数据上传、可视化人脸对比、直接整理硬盘一级/二级物理文件夹，且每一步均可一键撤销。**
+**识面（FaceCast）** 专注做好一件事：**用纯本地离线视觉模型，把硬盘里散落的小姐姐（与各类人物视频）自动归入整整齐齐的一级/二级物理文件夹，零云端上传、不烧任何 API Token，每一步均可一键撤销。**
+
+---
+
+### 极致轻量化 & 纯本地视觉模型说明
+
+本项目刻意保持极简架构（零 Docker、零 Node.js/Webpack 前端构建、零云端接口），所有视觉识别均在本机完成：
+
+| 组成模块 | 具体技术 / 模型 | 体积说明 |
+| --- | --- | --- |
+| **项目源码** | Python (FastAPI) + 纯原生 HTML/CSS/JS（共 11 个文件） | **约 140 KB**（极度轻量，开箱即改） |
+| **本地视觉模型** | **InsightFace `buffalo_l`（ONNX）**：<br>• `det_10g` (RetinaFace 人脸检测)<br>• `w600k_r50` (ArcFace ResNet50 512 维特征提取)<br>• `genderage` (性别过滤，自动避开异性配角干扰) | 下载包 **~280 MB**（解压约 **325 MB**）<br>支持 CPU / NVIDIA CUDA / DirectML 本地推理 |
+| **本地特征缓存** | 特征向量（`.npz`）+ `168×168` 裁剪头像（`.jpg`） | 几十位人物仅占 **几 MB**，永久增量复用 |
+
+> **100% 本地隐私保障**：不调用任何云端大模型，不上传任何视频帧、照片或文件名，断网也能完整运行。
 
 ---
 
@@ -40,12 +55,12 @@
 
 | 核心能力 | 亮点说明 |
 | --- | --- |
-| **🧠 本地高精度人脸识别** | 内置 `InsightFace`（`buffalo_l` / ArcFace 512 维特征），自动跨视频均匀抽帧、过滤异性/配角干扰；采用 **20 向量多角度多样性精选** + 质心联合评分，并持久化本地增量缓存，新影片秒级扫描。 |
-| **📁 自动分类与二级目录** | 同时兼容**一级人物目录**（`根目录/人物A/`）与**二级分类目录**（`根目录/地区或风格/人物A/`），支持原生系统目录选择框随时切换片库；极简单头像卡片 + 点击弹出 **4 视角高清画廊**，肉眼 1 秒核对。 |
-| **📷 照片建库 & 🧩 零预设聚类** | 不用先找视频！拖入 **1–5 张清晰照片** 即可秒建人物特征；哪怕一个文件夹都没提前建，也可开启 **零预设全量人脸聚类**，自动把散落视频按人脸分组，看头像起一次名即整组一键归类。 |
+| **🧠 本地高精度人脸识别** | 基于 `InsightFace buffalo_l`（ArcFace 512 维特征），跨视频均匀抽帧、自动过滤异性/配角干扰；采用 **20 向量多角度多样性精选** + 质心联合评分，配合增量缓存，新影片秒级扫描。 |
+| **📁 自动分类与二级目录** | 同时兼容**一级目录**（`根目录/人物A/`）与**二级分类目录**（`根目录/地区或风格/人物A/`），支持原生系统目录选择框随时切换片库；卡片只展示 1 张主头像，点击弹出 **4 视角高清画廊**，肉眼 1 秒核对。 |
+| **📷 照片建库 & 🧩 零预设聚类** | 不用先找视频！拖入 **1–5 张清晰照片** 即可秒建人物特征；哪怕一个文件夹都没提前建，也可开启 **零预设全量人脸聚类**，自动按人脸分组，看头像起一次名即整组一键归类。 |
 | **🔍 库内查相似 & 一键合并** | 自动比对已有目录之间的人脸特征，轻松找出 `_待命名` 或重复目录，一键合并影片、字幕与参考照并自动融合双方特征缓存。 |
 | **📜 移动记录 & ↩ 一键撤销** | 仅执行无损移动（自动附带同名 `.vtt` / `.srt` / `.ass` 字幕文件），移动前自动检测重名冲突；所有批次完整记录在 `history.json`，随时**一键无损撤回原位置**，绝不误删文件。 |
-| **⚡ 多线程链接下载（读元数据）** | 可选内置 `yt-dlp` 下载入口，下载前自动解析原站 `cast / uploader / channel` 元数据并推荐对应目录，从源头避免机翻丢人物名；支持 **多任务并行（1–4 并发）× 单视频多线程分片（4–16 线程）** + 自动调用 `aria2c`（如本机已安装）与代理/浏览器 Cookies 配置。 |
+| **⚡ 多线程链接下载（读元数据）** | 可选内置 `yt-dlp` 下载入口，下载前自动解析原站 `cast / uploader / channel` 元数据并推荐对应目录，从源头避免机翻丢名字；支持 **多任务并行（1–4 并发）× 单片多线程分片（4–16 线程）** + 自动检测 `aria2c` 与代理/Cookies 配置。 |
 
 ---
 
@@ -57,7 +72,7 @@
 | 直接整理硬盘真实物理文件夹（支持二级） | ✅ 核心能力 | 部分支持 | ❌ 默认只做数据库软标签 |
 | 单张照片快速建库 + 零预设全量聚类 | ✅ 内置 | ❌ | ❌ |
 | 移动历史记录 & 一键撤销 | ✅ 内置 | 极少支持 | 不适用 |
-| 部署门槛 | 双击即开（零 Docker） | 中 | 较高 |
+| 体积与部署门槛 | 源码仅 ~140 KB，双击即开 | 中 | 较高 |
 
 ---
 
@@ -78,7 +93,7 @@
 ### 快速开始
 
 #### 前置环境
-- **Python 3.10 / 3.11**（推荐配合 [uv](https://github.com/astral-sh/uv) 秒装依赖）
+- **Python 3.10 / 3.11**（推荐搭配 [uv](https://github.com/astral-sh/uv) 秒装依赖）
 - **FFmpeg**（用于快速抽帧与视频封装）
 
 #### macOS 启动
@@ -87,12 +102,14 @@
 # 1. 安装 FFmpeg（如未安装）
 brew install ffmpeg
 
-# 2. 创建虚拟环境并安装依赖
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+# 2. 克隆仓库
+git clone https://github.com/Ruanthreegold/FaceCast.git
+cd FaceCast
 
-# 3. 启动（或直接双击根目录下的「启动识面-FaceCast.command」）
+# 3. 直接双击「启动识面-FaceCast.command」（首次运行会自动建虚拟环境并装依赖）
+# 或手动命令行启动：
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
 python backend/server.py
 ```
 
@@ -101,14 +118,31 @@ python backend/server.py
 #### Windows 启动
 
 1. 安装 **Python 3.11**（勾选 `Add python.exe to PATH`）和 **FFmpeg**（终端执行 `winget install -e --id Gyan.FFmpeg`）。
-2. 直接双击 **`Windows启动-FaceCast.bat`** —— 脚本会自动创建 `.venv_win`、安装依赖并打开浏览器。
-3. **NVIDIA 显卡加速（可选）**：首次运行后，在项目目录终端执行：
+2. 下载仓库并直接双击 **`Windows启动-FaceCast.bat`** —— 脚本会自动创建 `.venv_win`、安装依赖并打开浏览器。
+3. **NVIDIA 显卡加速（可选）**：首次安装完成后，在项目目录终端执行：
    ```bat
    .venv_win\Scripts\pip uninstall -y onnxruntime && .venv_win\Scripts\pip install onnxruntime-gpu
    ```
    程序会自动检测并启用 `CUDAExecutionProvider`，识别速度提升 5–10 倍。
 
-> 首次执行人脸识别时会自动下载约 280 MB 的 `buffalo_l` 本地模型至 `data/models/`，后续全程 100% 离线运行。
+---
+
+### 模型下载说明（为什么没打包进仓库？）
+
+为了保持 Git 仓库轻量（GitHub 限制单文件 100 MB 且大文件会拖慢克隆），约 **280 MB** 的 `buffalo_l` 视觉模型未直接放进代码仓库，提供两种获取方式：
+
+1. **自动下载（默认，推荐）**：首次在界面点击 **「⚡ 增量人脸识别」** 或上传照片建库时，程序会自动从 InsightFace 官方 Release 下载 `buffalo_l.zip` 并解压到 `data/models/models/buffalo_l/`，之后永久离线复用。
+2. **手动下载（网络较慢或纯离线环境）**：
+   - 从官方地址下载：[buffalo_l.zip (InsightFace Model Zoo)](https://github.com/deepinsight/insightface/releases/download/model-zoo/buffalo_l.zip)
+   - 解压后放入以下目录即可（确保 `.onnx` 文件直接在该文件夹内）：
+     ```text
+     FaceCast/data/models/models/buffalo_l/
+     ├── 1k3d68.onnx
+     ├── 2d106det.onnx
+     ├── det_10g.onnx
+     ├── genderage.onnx
+     └── w600k_r50.onnx
+     ```
 
 ---
 
@@ -125,7 +159,7 @@ FaceCast/
 │   └── index.html              # 零构建暗黑单页应用（纯 HTML/CSS/Vanilla JS）
 ├── data/                       # 本地模型、特征缓存、头像与移动历史（已加入 .gitignore）
 ├── requirements.txt            # 跨平台依赖清单
-├── 启动识面-FaceCast.command    # macOS 双击启动器
+├── 启动识面-FaceCast.command    # macOS 一键启动器
 └── Windows启动-FaceCast.bat    # Windows 一键安装与启动器
 ```
 
@@ -137,41 +171,29 @@ FaceCast/
 
 ### What is FaceCast?
 
-**FaceCast (识面)** is a **100% local, privacy-first AI video organizer** powered by **InsightFace (ArcFace)**, **FFmpeg**, and **FastAPI**. It helps you automatically classify, cluster, and physically organize untitled, randomly named, or machine-translated local video files into clean 1-level or 2-level performer/person folders on **macOS** and **Windows**—with zero cloud uploads and full 1-click Undo safety.
+**FaceCast (识面)** is a **lightweight (~140 KB source), 100% offline local vision AI video organizer** powered by **InsightFace (`buffalo_l` / ArcFace)**, **FFmpeg**, and **FastAPI**. It automatically classifies, clusters, and physically organizes untitled, randomly named, or machine-translated local video files into clean 1-level or 2-level folders on **macOS** and **Windows**—with zero cloud APIs, zero Docker overhead, and full 1-click Undo safety.
+
+### Lightweight Local Vision Stack
+
+- **Source Footprint**: ~140 KB across 11 clean files (zero Node.js / frontend build step, zero Docker).
+- **Local Vision Model**: InsightFace `buffalo_l` ONNX pack (`RetinaFace det_10g` + `ArcFace ResNet50 w600k_r50` + `genderage`, ~280 MB download / ~325 MB extracted). Runs 100% offline on CPU, NVIDIA CUDA, or Windows DirectML.
+- **Model Download**: Automatically downloaded once to `data/models/models/buffalo_l/` on first run (or manually extracted from [buffalo_l.zip](https://github.com/deepinsight/insightface/releases/download/model-zoo/buffalo_l.zip) for offline machines).
 
 ### Key Features
 
-- **🧠 Offline Face Recognition (InsightFace / ArcFace)**
-  - Extracts 512-d ArcFace embeddings locally (`buffalo_l`), automatically filters out co-stars/noise via multi-video clustering, and retains **20 diverse multi-angle vectors** per folder with persistent incremental disk caching.
-- **📁 Automatic Classification & 2-Level Folder Hierarchy**
-  - Seamlessly supports both flat folders (`Root/Person/`) and nested 2-level categories (`Root/Region-or-Style/Person/`), plus a native OS directory picker to switch between libraries anytime.
-  - Clean single-avatar cards with a click-to-open **4-angle face reference gallery modal** for instant visual confirmation.
-- **📷 1-Photo Profile Creation & 🧩 Zero-Preset Full Clustering**
-  - Drag and drop 1–5 clear photos to create a person's face profile instantly (no prior video needed).
-  - Have a brand-new folder full of unnamed videos? Run **Zero-Preset Full Clustering** to group videos by face automatically, name each cluster once, and sort the entire batch in one click.
-- **🔍 Library Deduplication & 1-Click Folder Merge**
-  - Compares existing folders against each other to surface duplicate or unnamed clusters, merging videos, subtitles, photos, and cached embeddings cleanly.
-- **📜 Move History & ↩ 1-Click Undo**
-  - Non-destructive moves only (automatically carrying matching `.vtt` / `.srt` / `.ass` subtitles), pre-flight collision checks, and full batch history (`history.json`) with 1-click Undo.
-- **⚡ Multi-Threaded URL Downloader (Metadata-Aware, Optional)**
-  - Built-in `yt-dlp` tab that probes source metadata (`cast / uploader / channel`) to auto-suggest destination folders before downloading, featuring **concurrent task workers (1–4)** × **multi-threaded fragment downloads (4–16)**, optional `aria2c` acceleration, proxy, and browser cookie support.
+- **🧠 Offline Face Recognition (20-Vector Multi-Angle Matching)** — Persistent incremental disk caching; scans new videos in seconds.
+- **📁 Auto-Sorting & 2-Level Folder Hierarchy** — Supports flat (`Root/Person/`) and nested (`Root/Category/Person/`) layouts side-by-side, with native OS folder picker and a clean single-avatar + click-to-open **4-angle gallery modal**.
+- **📷 1-Photo Profile Creation & 🧩 Zero-Preset Full Clustering** — Drag 1–5 photos to index a person immediately, or cluster an entire unorganized folder from scratch with zero preset directories.
+- **🔍 Library Deduplication & 1-Click Folder Merge** — Detects duplicate/unnamed folders by face and merges videos, subtitles, photos, and cached embeddings cleanly.
+- **📜 Move History & ↩ 1-Click Undo** — Non-destructive moves (carrying `.vtt` / `.srt` / `.ass` subtitles) with collision protection and full batch rollback.
+- **⚡ Multi-Threaded URL Downloader (Metadata-Aware, Optional)** — Built-in `yt-dlp` queue probing source `cast / uploader / channel` metadata, running **1–4 concurrent tasks × 4–16 fragment threads** (plus optional `aria2c`, proxy, and browser cookies).
 
 ### Quick Start
 
 **Prerequisites:** Python 3.10 / 3.11 and `ffmpeg` in `PATH`.
 
-- **macOS:**
-  ```bash
-  brew install ffmpeg
-  python3 -m venv .venv && source .venv/bin/activate
-  pip install -r requirements.txt
-  python backend/server.py
-  # Or double-click: 启动识面-FaceCast.command
-  ```
-- **Windows:**
-  - Install Python 3.11 and FFmpeg (`winget install -e --id Gyan.FFmpeg`).
-  - Double-click **`Windows启动-FaceCast.bat`** — it automatically creates `.venv_win`, installs dependencies, starts the local server, and opens `http://127.0.0.1:8765`.
-  - *(Optional NVIDIA GPU)* Run `.venv_win\Scripts\pip uninstall -y onnxruntime && .venv_win\Scripts\pip install onnxruntime-gpu` for 5–10× faster inference.
+- **macOS:** `brew install ffmpeg`, then double-click `启动识面-FaceCast.command` (or run `pip install -r requirements.txt && python backend/server.py`).
+- **Windows:** Install Python 3.11 + FFmpeg (`winget install -e --id Gyan.FFmpeg`), then double-click `Windows启动-FaceCast.bat`. For NVIDIA GPU acceleration, install `onnxruntime-gpu` inside `.venv_win`.
 
 ---
 
