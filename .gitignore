@@ -8,6 +8,12 @@ __pycache__/
 # Local runtime data (models, caches, avatars, personal config & move history)
 data/
 
+# Build outputs & bundled temporary binaries
+dist/
+bin/
+build/work/
+*.spec
+
 # OS metadata
 .DS_Store
 Thumbs.db

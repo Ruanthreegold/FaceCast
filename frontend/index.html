@@ -492,6 +492,7 @@
         <button class="tab-btn" data-tab="history">
           移动历史 / 撤销 <span class="badge-num" id="tabBadgeHistory">0</span>
         </button>
+        <button class="btn btn-sm btn-ghost" id="btnShutdown" title="安全停止本地后台服务" style="margin-left:6px;border-color:rgba(239,68,68,0.35);color:#fca5a5;">⏻ 退出</button>
       </nav>
     </div>
   </header>
@@ -1738,6 +1739,16 @@
       }
       if (!items.length) return;
       await doMove(items);
+    });
+
+    $("btnShutdown").addEventListener("click", async () => {
+      if (!confirm("确定要停止 FaceCast 识面本地服务吗？")) return;
+      try {
+        await api("/api/system/shutdown", { method: "POST" });
+        document.body.innerHTML = `<div style="min-height:100vh;display:grid;place-items:center;text-align:center;padding:24px;"><div><h2 style="margin-bottom:8px;">FaceCast 识面已安全退出</h2><p style="color:#94a3b8;">本地服务已停止，你可以安全关闭此浏览器标签页。</p></div></div>`;
+      } catch (e) {
+        toast(e.message, "err");
+      }
     });
 
     init();

@@ -92,9 +92,15 @@
 
 ### 快速开始
 
-#### 前置环境
-- **Python 3.10 / 3.11**（推荐搭配 [uv](https://github.com/astral-sh/uv) 秒装依赖）
-- **FFmpeg**（用于快速抽帧与视频封装）
+#### 方式一：直接下载免安装客户端（推荐小白用户，免装 Python / FFmpeg）
+
+前往本仓库右侧 **[Releases 页面](https://github.com/Ruanthreegold/FaceCast/releases)** 下载对应系统压缩包：
+- **macOS (Apple Silicon)**：下载 `FaceCast-macOS-arm64.zip` → 解压得到 `FaceCast.app` → 双击启动自动打开浏览器（首次如遇系统未签名提示，终端执行 `xattr -cr FaceCast.app` 即可）。
+- **Windows (64位)**：下载 `FaceCast-Windows-x64.zip` → 解压后直接双击 `FaceCast.exe` 即可打开浏览器使用。
+
+#### 方式二：源码运行（极客 / 想要 Windows NVIDIA GPU 加速推荐）
+
+前置环境：**Python 3.10 / 3.11**（推荐搭配 [uv](https://github.com/astral-sh/uv)）与 **FFmpeg**。
 
 #### macOS 启动
 
@@ -190,10 +196,9 @@ FaceCast/
 
 ### Quick Start
 
-**Prerequisites:** Python 3.10 / 3.11 and `ffmpeg` in `PATH`.
-
-- **macOS:** `brew install ffmpeg`, then double-click `启动识面-FaceCast.command` (or run `pip install -r requirements.txt && python backend/server.py`).
-- **Windows:** Install Python 3.11 + FFmpeg (`winget install -e --id Gyan.FFmpeg`), then double-click `Windows启动-FaceCast.bat`. For NVIDIA GPU acceleration, install `onnxruntime-gpu` inside `.venv_win`.
+- **Standalone App (No Python / FFmpeg required):** Download `FaceCast-macOS-arm64.zip` or `FaceCast-Windows-x64.zip` from **[GitHub Releases](https://github.com/Ruanthreegold/FaceCast/releases)**, unzip, and launch!
+- **From Source (macOS):** `brew install ffmpeg`, then double-click `启动识面-FaceCast.command` (or run `pip install -r requirements.txt && python backend/server.py`).
+- **From Source (Windows):** Install Python 3.11 + FFmpeg (`winget install -e --id Gyan.FFmpeg`), then double-click `Windows启动-FaceCast.bat`. For NVIDIA GPU acceleration, install `onnxruntime-gpu` inside `.venv_win`.
 
 ---
 

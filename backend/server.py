@@ -1,5 +1,8 @@
 import os
 import sys
+import signal
+import platform
+import threading
 from typing import List, Optional, Dict
 
 from fastapi import FastAPI, HTTPException, Query, UploadFile, File, Form
@@ -7,13 +10,42 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-BASE_APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
 
-DATA_DIR = os.path.join(BASE_APP_DIR, "data")
-FRONTEND_INDEX = os.path.join(BASE_APP_DIR, "frontend", "index.html")
+def resolve_app_paths():
+    """Supports both source execution and PyInstaller frozen bundles on macOS/Windows."""
+    is_frozen = getattr(sys, "frozen", False)
+    if is_frozen:
+        bundle_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(sys.executable)))
+        # Ensure bundled ffmpeg/ffprobe bin dir is on PATH
+        for cand_bin in (
+            os.path.join(bundle_dir, "bin"),
+            os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "bin"),
+        ):
+            if os.path.isdir(cand_bin) and cand_bin not in os.environ.get("PATH", ""):
+                os.environ["PATH"] = cand_bin + os.pathsep + os.environ.get("PATH", "")
+
+        if os.environ.get("FACECAST_DATA_DIR"):
+            data_dir = os.environ["FACECAST_DATA_DIR"]
+        elif platform.system() == "Darwin":
+            # Avoid macOS .app read-only / App Translocation issues
+            data_dir = os.path.join(os.path.expanduser("~"), "Library", "Application Support", "FaceCast")
+        else:
+            # Windows portable data folder next to FaceCast.exe
+            data_dir = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "data")
+        frontend_index = os.path.join(bundle_dir, "frontend", "index.html")
+        return bundle_dir, data_dir, frontend_index
+
+    base_app_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    backend_dir = os.path.dirname(os.path.abspath(__file__))
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+    data_dir = os.environ.get("FACECAST_DATA_DIR") or os.path.join(base_app_dir, "data")
+    frontend_index = os.path.join(base_app_dir, "frontend", "index.html")
+    return base_app_dir, data_dir, frontend_index
+
+
+BASE_APP_DIR, DATA_DIR, FRONTEND_INDEX = resolve_app_paths()
+os.makedirs(DATA_DIR, exist_ok=True)
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 
 from face_engine import FaceOrganizerEngine
@@ -418,6 +450,17 @@ def os_pick_dir(req: PickDirRequest):
         return {"path": chosen, "cancelled": not bool(chosen)}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/system/shutdown")
+def system_shutdown():
+    """Gracefully stops the local FaceCast server process."""
+    def _stop():
+        import time
+        time.sleep(0.35)
+        os.kill(os.getpid(), signal.SIGTERM)
+    threading.Thread(target=_stop, daemon=True).start()
+    return {"ok": True, "message": "FaceCast 识面本地服务已退出，可关闭此浏览器标签页。"}
 
 
 if __name__ == "__main__":
