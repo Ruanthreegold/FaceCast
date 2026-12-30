@@ -2,6 +2,7 @@ import os
 import re
 import json
 import time
+import zipfile
 import hashlib
 import platform
 import threading
@@ -13,6 +14,7 @@ import cv2
 import numpy as np
 
 from file_ops import (
+    IMAGE_EXTS,
     default_videos_dir,
     folder_to_abs,
     split_category_and_name,
@@ -26,6 +28,39 @@ from model_manager import ModelManager
 DEFAULT_MALE_FOLDERS = set()
 DEFAULT_DUAL_FOLDERS = set()
 DEFAULT_ALIASES: Dict[str, str] = {}
+
+
+def decode_zip_filename(info: zipfile.ZipInfo) -> str:
+    """Fixes UTF-8/GBK filenames stored without UTF-8 flag bit in Windows/macOS zips."""
+    raw = info.filename
+    if info.flag_bits & 0x800:
+        return raw
+    try:
+        b = raw.encode("cp437")
+        try:
+            return b.decode("utf-8")
+        except UnicodeDecodeError:
+            return b.decode("gbk", errors="replace")
+    except Exception:
+        return raw
+
+
+def extract_person_name_from_filename(raw_name: str) -> str:
+    """
+    Cleans avatar filenames into clean person/performer names:
+      '087 - Creator A.jpg'    -> 'Creator A'
+      '01_Creator B (1).png'   -> 'Creator B'
+      '[12] Creator C_2.webp'  -> 'Creator C'
+    """
+    stem = os.path.splitext(os.path.basename(raw_name))[0].strip()
+    # Strip leading rank/index prefixes
+    stem = re.sub(r"^(?:\[\d+\]|\(\d+\)|#?\d+)\s*[-–—._)\]]+\s*", "", stem)
+    # Strip trailing copy/sequence numbers like ' (1)', '_1', '-02'
+    stem = re.sub(r"(?:\s*\(\d+\)|[_-]\d{1,2})$", "", stem)
+    # Remove OS-illegal filename characters
+    stem = re.sub(r'[\\/:*?"<>|\x00]+', " ", stem)
+    stem = re.sub(r"\s+", " ", stem).strip(" .")
+    return stem[:64]
 
 
 def md5_short(text: str) -> str:
@@ -344,6 +379,8 @@ class FaceOrganizerEngine:
         self.ref_vecs_path = os.path.join(self.cache_dir, "ref_vecs.npz")
         self.tgt_meta_path = os.path.join(self.cache_dir, "target_meta.json")
         self.tgt_vecs_path = os.path.join(self.cache_dir, "target_vecs.npz")
+        self.preset_meta_path = os.path.join(self.cache_dir, "preset_meta.json")
+        self.preset_vecs_path = os.path.join(self.cache_dir, "preset_vecs.npz")
 
         os.makedirs(self.model_root, exist_ok=True)
         os.makedirs(self.avatar_dir, exist_ok=True)
@@ -356,6 +393,7 @@ class FaceOrganizerEngine:
         self.config = self._load_config()
         self.ref_meta, self.ref_vecs = self._load_cache(self.ref_meta_path, self.ref_vecs_path)
         self.tgt_meta, self.tgt_vecs = self._load_cache(self.tgt_meta_path, self.tgt_vecs_path)
+        self.preset_meta, self.preset_vecs = self._load_cache(self.preset_meta_path, self.preset_vecs_path)
 
         self.job_state: Dict[str, Any] = {
             "status": "idle",
@@ -825,12 +863,47 @@ class FaceOrganizerEngine:
         med_th = float(self.config.get("medium_threshold", 0.40))
         cl_th = float(self.config.get("cluster_threshold", 0.45))
 
+        # Collect available reference clusters (local folders + preset face bank)
         ref_entries = {}
+        existing_leaf_map = {}  # lower(leaf) -> existing folder path
         for folder in performer_dirs:
+            _, leaf = split_category_and_name(folder)
+            existing_leaf_map[leaf.strip().lower()] = folder
             rk = self._ref_key(root_dir, folder)
             rm = self.ref_meta.get(rk)
             if rm and rm.get("clusters"):
                 ref_entries[folder] = rm
+
+        # Collect preset face bank entries (only used when target matches; maps to existing folder if same person exists!)
+        preset_entries = []
+        for pname, pm in self.preset_meta.items():
+            ckey = pm.get("c_key")
+            rkey = pm.get("r_key")
+            if not ckey or ckey not in self.preset_vecs or rkey not in self.preset_vecs:
+                continue
+            # Smart link: if local library already has a folder matching this preset name (e.g. 'June Liu' -> 'June Liu刘玥')
+            p_low = pname.strip().lower()
+            mapped_folder = existing_leaf_map.get(p_low)
+            if not mapped_folder:
+                for leaf_low, real_f in existing_leaf_map.items():
+                    if len(p_low) >= 4 and (p_low == leaf_low or leaf_low.startswith(p_low) or p_low in leaf_low):
+                        mapped_folder = real_f
+                        break
+            if mapped_folder and mapped_folder in ref_entries:
+                # Already covered by local folder reference; skip duplicate preset entry
+                continue
+            cat_prefix = (pm.get("category") or "").strip("/")
+            suggested_target = mapped_folder or (f"{cat_prefix}/{pname}" if cat_prefix else pname)
+            preset_entries.append({
+                "name": pname,
+                "folder": suggested_target,
+                "role": pm.get("role", "female"),
+                "c_key": ckey,
+                "r_key": rkey,
+                "avatar": pm.get("avatar"),
+                "avatars": pm.get("avatars", []) or ([pm.get("avatar")] if pm.get("avatar") else []),
+                "is_preset": not bool(mapped_folder),
+            })
 
         evaluated = []
         cluster_candidate_indices = []
@@ -891,7 +964,36 @@ class FaceOrganizerEngine:
                                     "matched_faces": tc["faces"],
                                     "ref_avatar": rc.get("avatar"),
                                     "ref_avatars": rm.get("avatars", []) or ([rc.get("avatar")] if rc.get("avatar") else []),
+                                    "is_preset": False,
                                 }
+                    if best:
+                        female_scores.append(best)
+
+                # Also score female clusters against female presets in the Preset Face Bank
+                for pe in preset_entries:
+                    if pe["role"] == "male":
+                        continue
+                    best = None
+                    p_c = self.preset_vecs[pe["c_key"]]
+                    p_r = self.preset_vecs[pe["r_key"]]
+                    for tc in eval_f:
+                        if tc["c_key"] not in self.tgt_vecs:
+                            continue
+                        csim, top3, msim = compare_arrays(self.tgt_vecs[tc["c_key"]], self.tgt_vecs[tc["r_key"]], p_c, p_r)
+                        score = 0.65 * csim + 0.35 * top3
+                        if best is None or score > best["score"]:
+                            best = {
+                                "folder": pe["folder"],
+                                "role": pe["role"],
+                                "score": round(score, 4),
+                                "centroid_sim": round(csim, 4),
+                                "top3_sim": round(top3, 4),
+                                "max_sim": round(msim, 4),
+                                "matched_faces": tc["faces"],
+                                "ref_avatar": pe["avatar"],
+                                "ref_avatars": pe["avatars"],
+                                "is_preset": pe["is_preset"],
+                            }
                     if best:
                         female_scores.append(best)
 
@@ -921,7 +1023,35 @@ class FaceOrganizerEngine:
                                     "matched_faces": tc["faces"],
                                     "ref_avatar": rc.get("avatar"),
                                     "ref_avatars": rm.get("avatars", []) or ([rc.get("avatar")] if rc.get("avatar") else []),
+                                    "is_preset": False,
                                 }
+                    if best:
+                        male_scores.append(best)
+
+                for pe in preset_entries:
+                    if pe["role"] != "male":
+                        continue
+                    best = None
+                    p_c = self.preset_vecs[pe["c_key"]]
+                    p_r = self.preset_vecs[pe["r_key"]]
+                    for tc in m_cls:
+                        if tc["c_key"] not in self.tgt_vecs:
+                            continue
+                        csim, top3, msim = compare_arrays(self.tgt_vecs[tc["c_key"]], self.tgt_vecs[tc["r_key"]], p_c, p_r)
+                        score = 0.65 * csim + 0.35 * top3
+                        if best is None or score > best["score"]:
+                            best = {
+                                "folder": pe["folder"],
+                                "role": "male",
+                                "score": round(score, 4),
+                                "centroid_sim": round(csim, 4),
+                                "top3_sim": round(top3, 4),
+                                "max_sim": round(msim, 4),
+                                "matched_faces": tc["faces"],
+                                "ref_avatar": pe["avatar"],
+                                "ref_avatars": pe["avatars"],
+                                "is_preset": pe["is_preset"],
+                            }
                     if best:
                         male_scores.append(best)
 
@@ -965,11 +1095,13 @@ class FaceOrganizerEngine:
             elif best_face and best_sim >= high_th:
                 recommended_folder = best_face["folder"]
                 role_tag = "男主脸" if best_face["role"] == "male" else "人脸"
-                match_source = f"{role_tag}高置信命中 ({int(best_sim * 100)}%)"
+                src_tag = "图鉴库" if best_face.get("is_preset") else ""
+                match_source = f"{src_tag}{role_tag}高置信命中 ({int(best_sim * 100)}%)"
                 confidence = "high"
             elif best_face and best_sim >= med_th:
                 recommended_folder = best_face["folder"]
-                match_source = f"疑似匹配 ({int(best_sim * 100)}%，建议肉眼复核)"
+                src_tag = "图鉴库" if best_face.get("is_preset") else ""
+                match_source = f"{src_tag}疑似匹配 ({int(best_sim * 100)}%，建议肉眼复核)"
                 confidence = "medium"
             else:
                 if has_face_data:
@@ -1110,6 +1242,7 @@ class FaceOrganizerEngine:
             "unscanned": sum(1 for x in evaluated if x["confidence"] == "unscanned"),
             "performer_dirs_count": len(performer_dirs),
             "indexed_refs_count": len(ref_entries),
+            "presets_count": len(preset_entries),
             "cluster_groups_count": len(cluster_groups),
         }
 
@@ -1156,7 +1289,299 @@ class FaceOrganizerEngine:
         return {
             "folders": out,
             "categories": folders.get("categories", []),
+            "presets_count": len(self.preset_meta),
         }
+
+    # ---------------- Preset Face Bank (Batch Avatar Pack Import) ----------------
+
+    def list_presets(self) -> List[Dict[str, Any]]:
+        out = []
+        for name, pm in sorted(self.preset_meta.items(), key=lambda kv: kv[0].lower()):
+            out.append({
+                "name": name,
+                "role": pm.get("role", "female"),
+                "category": pm.get("category", ""),
+                "faces": pm.get("faces", 1),
+                "avatar": pm.get("avatar"),
+                "avatars": pm.get("avatars", []) or ([pm.get("avatar")] if pm.get("avatar") else []),
+                "updated_at": pm.get("updated_at", ""),
+            })
+        return out
+
+    def delete_preset(self, name: str) -> bool:
+        pm = self.preset_meta.pop(name, None)
+        if not pm:
+            return False
+        for vk in (pm.get("c_key"), pm.get("r_key")):
+            if vk and vk in self.preset_vecs:
+                del self.preset_vecs[vk]
+        self._save_cache(self.preset_meta_path, self.preset_vecs_path, self.preset_meta, self.preset_vecs)
+        return True
+
+    def clear_presets(self):
+        self.preset_meta = {}
+        self.preset_vecs = {}
+        self._save_cache(self.preset_meta_path, self.preset_vecs_path, self.preset_meta, self.preset_vecs)
+
+    def _extract_primary_face_from_bytes(self, app, img_bytes: bytes):
+        arr = np.frombuffer(img_bytes, dtype=np.uint8)
+        if arr.size == 0:
+            return None
+        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if img is None:
+            return None
+        h, w = img.shape[:2]
+        if max(h, w) > 1280:
+            scale = 1280.0 / max(h, w)
+            img = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+        faces = app.get(img)
+        if not faces:
+            return None
+        # Pick largest high-confidence face in avatar photo
+        best = max(
+            faces,
+            key=lambda f: float(f.det_score) * ((f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1])) ** 0.5,
+        )
+        if float(best.det_score) < 0.48:
+            return None
+        x1, y1, x2, y2 = [float(v) for v in best.bbox]
+        return {
+            "emb": normalize(best.embedding.astype(np.float32)),
+            "score": float(best.det_score),
+            "gender": int(getattr(best, "gender", 0)),
+            "bbox": [x1, y1, x2, y2],
+            "img": img,
+        }
+
+    def import_preset_batch_sync(
+        self,
+        entries: List[Tuple[str, bytes]],
+        default_category: str = "",
+        create_folders_root: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        entries: list of (raw_filename, image_bytes)
+        Extracts faces and saves them into the Preset Face Bank (data/cache/preset_*).
+        Optionally creates performer folders under create_folders_root if requested.
+        """
+        app = self._get_model()
+        cat_clean = default_category.strip().strip("/\\")
+
+        grouped: Dict[str, List[Dict[str, Any]]] = {}
+        skipped_no_face = []
+        skipped_bad_name = []
+
+        for raw_name, content in entries:
+            pname = extract_person_name_from_filename(raw_name)
+            if not pname or len(pname) < 2:
+                skipped_bad_name.append(os.path.basename(raw_name))
+                continue
+            face = self._extract_primary_face_from_bytes(app, content)
+            if not face:
+                skipped_no_face.append(os.path.basename(raw_name))
+                continue
+            grouped.setdefault(pname, []).append(face)
+
+        imported = 0
+        created_folders = []
+        for pname, flist in grouped.items():
+            # Merge with existing preset if same name already imported
+            phash = md5_short(pname.lower())
+            ckey = f"pre_{phash}_c"
+            rkey = f"pre_{phash}_r"
+
+            embs = [f["emb"] for f in flist]
+            weights = [f["score"] for f in flist]
+            existing = self.preset_meta.get(pname)
+            if existing and rkey in self.preset_vecs:
+                old_embs = self.preset_vecs[rkey]
+                for row in old_embs:
+                    embs.append(row.astype(np.float32))
+                    weights.append(0.85)
+
+            emb_mat = np.stack(embs[:20], axis=0).astype(np.float32)
+            w_arr = np.array(weights[: len(emb_mat)], dtype=np.float32)
+            centroid = normalize((emb_mat * w_arr[:, None]).sum(axis=0))
+
+            self.preset_vecs[ckey] = centroid
+            self.preset_vecs[rkey] = emb_mat
+
+            # Majority gender vote (0=female, 1=male)
+            male_votes = sum(1 for f in flist if f["gender"] == 1)
+            role = "male" if male_votes > len(flist) / 2 else "female"
+
+            # Save up to 4 cropped avatars
+            avatars = list(existing.get("avatars", [])) if existing else []
+            avatars = [a for a in avatars if os.path.isfile(os.path.join(self.avatar_dir, a))]
+            for idx, f in enumerate(sorted(flist, key=lambda x: x["score"], reverse=True)):
+                if len(avatars) >= 4:
+                    break
+                av_name = f"pre_{phash}_{len(avatars)}.jpg"
+                av_path = os.path.join(self.avatar_dir, av_name)
+                if crop_face_avatar(f["img"], f["bbox"], av_path):
+                    avatars.append(av_name)
+
+            self.preset_meta[pname] = {
+                "name": pname,
+                "role": role,
+                "category": cat_clean or (existing.get("category", "") if existing else ""),
+                "faces": len(emb_mat),
+                "c_key": ckey,
+                "r_key": rkey,
+                "avatar": avatars[0] if avatars else None,
+                "avatars": avatars,
+                "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            imported += 1
+
+            if create_folders_root and os.path.isdir(create_folders_root):
+                target_rel = f"{cat_clean}/{pname}" if cat_clean else pname
+                target_abs = folder_to_abs(create_folders_root, target_rel)
+                if not os.path.exists(target_abs):
+                    os.makedirs(target_abs, exist_ok=True)
+                    created_folders.append(target_rel)
+
+        self._save_cache(self.preset_meta_path, self.preset_vecs_path, self.preset_meta, self.preset_vecs)
+
+        return {
+            "total_images": len(entries),
+            "imported_persons": imported,
+            "skipped_no_face": len(skipped_no_face),
+            "skipped_samples": skipped_no_face[:10],
+            "total_presets": len(self.preset_meta),
+            "created_folders": len(created_folders),
+        }
+
+    def start_preset_import_job(
+        self,
+        entries: List[Tuple[str, bytes]],
+        default_category: str = "",
+        create_folders_root: Optional[str] = None,
+    ) -> bool:
+        with self._job_lock:
+            if self.job_state["status"] == "running":
+                return False
+            self._cancel_event.clear()
+            self.job_state = {
+                "status": "running",
+                "phase": "presets",
+                "message": f"正在从 {len(entries)} 张头像批量提取人脸特征...",
+                "current": 0,
+                "total": len(entries),
+                "started_at": time.time(),
+                "finished_at": None,
+                "error": None,
+            }
+            th = threading.Thread(
+                target=self._run_preset_import_job,
+                args=(entries, default_category, create_folders_root),
+                daemon=True,
+            )
+            th.start()
+            return True
+
+    def _run_preset_import_job(
+        self,
+        entries: List[Tuple[str, bytes]],
+        default_category: str,
+        create_folders_root: Optional[str],
+    ):
+        try:
+            app = self._get_model()
+            cat_clean = default_category.strip().strip("/\\")
+            grouped: Dict[str, List[Dict[str, Any]]] = {}
+            skipped_no_face = 0
+
+            for idx, (raw_name, content) in enumerate(entries, 1):
+                if self._cancel_event.is_set():
+                    self.job_state.update({
+                        "status": "cancelled",
+                        "message": "导入已取消",
+                        "finished_at": time.time(),
+                    })
+                    return
+                pname = extract_person_name_from_filename(raw_name)
+                self.job_state.update({
+                    "current": idx,
+                    "message": f"[导入图鉴 {idx}/{len(entries)}] {pname or os.path.basename(raw_name)}",
+                })
+                if not pname or len(pname) < 2:
+                    skipped_no_face += 1
+                    continue
+                face = self._extract_primary_face_from_bytes(app, content)
+                if not face:
+                    skipped_no_face += 1
+                    continue
+                grouped.setdefault(pname, []).append(face)
+
+            imported = 0
+            for pname, flist in grouped.items():
+                phash = md5_short(pname.lower())
+                ckey = f"pre_{phash}_c"
+                rkey = f"pre_{phash}_r"
+
+                embs = [f["emb"] for f in flist]
+                weights = [f["score"] for f in flist]
+                existing = self.preset_meta.get(pname)
+                if existing and rkey in self.preset_vecs:
+                    for row in self.preset_vecs[rkey]:
+                        embs.append(row.astype(np.float32))
+                        weights.append(0.85)
+
+                emb_mat = np.stack(embs[:20], axis=0).astype(np.float32)
+                w_arr = np.array(weights[: len(emb_mat)], dtype=np.float32)
+                centroid = normalize((emb_mat * w_arr[:, None]).sum(axis=0))
+
+                self.preset_vecs[ckey] = centroid
+                self.preset_vecs[rkey] = emb_mat
+
+                male_votes = sum(1 for f in flist if f["gender"] == 1)
+                role = "male" if male_votes > len(flist) / 2 else "female"
+
+                avatars = list(existing.get("avatars", [])) if existing else []
+                avatars = [a for a in avatars if os.path.isfile(os.path.join(self.avatar_dir, a))]
+                for f in sorted(flist, key=lambda x: x["score"], reverse=True):
+                    if len(avatars) >= 4:
+                        break
+                    av_name = f"pre_{phash}_{len(avatars)}.jpg"
+                    av_path = os.path.join(self.avatar_dir, av_name)
+                    if crop_face_avatar(f["img"], f["bbox"], av_path):
+                        avatars.append(av_name)
+
+                self.preset_meta[pname] = {
+                    "name": pname,
+                    "role": role,
+                    "category": cat_clean or (existing.get("category", "") if existing else ""),
+                    "faces": len(emb_mat),
+                    "c_key": ckey,
+                    "r_key": rkey,
+                    "avatar": avatars[0] if avatars else None,
+                    "avatars": avatars,
+                    "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                }
+                imported += 1
+
+                if create_folders_root and os.path.isdir(create_folders_root):
+                    target_rel = f"{cat_clean}/{pname}" if cat_clean else pname
+                    os.makedirs(folder_to_abs(create_folders_root, target_rel), exist_ok=True)
+
+            self._save_cache(self.preset_meta_path, self.preset_vecs_path, self.preset_meta, self.preset_vecs)
+            elapsed = time.time() - (self.job_state["started_at"] or time.time())
+            self.job_state.update({
+                "status": "done",
+                "phase": "done",
+                "message": f"图鉴导入完成！成功收录 {imported} 位人物，跳过 {skipped_no_face} 张无人脸图（耗时 {elapsed:.1f}s）",
+                "finished_at": time.time(),
+            })
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            self.job_state.update({
+                "status": "error",
+                "error": str(e),
+                "message": f"图鉴导入出错: {e}",
+                "finished_at": time.time(),
+            })
 
     def remove_ref_cache(self, root_dir: str, folder: str):
         rk = self._ref_key(root_dir, folder)

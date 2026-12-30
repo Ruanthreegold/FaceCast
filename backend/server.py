@@ -1,6 +1,8 @@
+import io
 import os
 import sys
 import signal
+import zipfile
 import platform
 import threading
 from typing import List, Optional, Dict
@@ -48,9 +50,10 @@ BASE_APP_DIR, DATA_DIR, FRONTEND_INDEX = resolve_app_paths()
 os.makedirs(DATA_DIR, exist_ok=True)
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 
-from face_engine import FaceOrganizerEngine
+from face_engine import FaceOrganizerEngine, decode_zip_filename
 from downloader import DownloadManager, probe_video_url
 from file_ops import (
+    IMAGE_EXTS,
     get_platform_info,
     execute_batch_move,
     undo_batch_move,
@@ -166,6 +169,10 @@ class ModelDownloadRequest(BaseModel):
     custom_url: str = ""
 
 
+class PresetDeleteRequest(BaseModel):
+    name: str
+
+
 class TaskIdRequest(BaseModel):
     task_id: str
 
@@ -257,7 +264,82 @@ def get_library(root_dir: Optional[str] = Query(default=None)):
         "root_dir": rdir,
         "folders": overview["folders"],
         "categories": overview["categories"],
+        "presets_count": overview.get("presets_count", 0),
     }
+
+
+@app.get("/api/presets")
+def get_presets():
+    items = engine.list_presets()
+    return {"presets": items, "count": len(items)}
+
+
+@app.post("/api/presets/import")
+async def import_presets(
+    files: List[UploadFile] = File(...),
+    default_category: str = Form(default=""),
+    create_folders: bool = Form(default=False),
+    root_dir: str = Form(default=""),
+):
+    """
+    Batch imports a .zip avatar pack OR multiple image files into the Preset Face Bank.
+    Extracts performer names automatically from filenames (stripping rank prefixes like '087 - ').
+    """
+    if not files:
+        raise HTTPException(status_code=400, detail="请上传头像压缩包（.zip）或至少 1 张照片")
+
+    entries = []
+    for uf in files:
+        fname = uf.filename or ""
+        lower = fname.lower()
+        data = await uf.read()
+        if not data:
+            continue
+        if lower.endswith(".zip"):
+            try:
+                with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        decoded = decode_zip_filename(info)
+                        base = os.path.basename(decoded)
+                        if not base or base.startswith(".") or "__MACOSX" in decoded:
+                            continue
+                        _, ext = os.path.splitext(base)
+                        if ext.lower() in IMAGE_EXTS:
+                            entries.append((base, zf.read(info)))
+            except zipfile.BadZipFile:
+                raise HTTPException(status_code=400, detail=f"无效的 ZIP 文件: {fname}")
+        else:
+            _, ext = os.path.splitext(fname)
+            if ext.lower() in IMAGE_EXTS:
+                entries.append((os.path.basename(fname), data))
+
+    if not entries:
+        raise HTTPException(status_code=400, detail="未在上传文件中找到支持的图片（JPG / PNG / WebP）")
+
+    create_root = root_dir if (create_folders and root_dir and os.path.isdir(root_dir)) else None
+    started = engine.start_preset_import_job(
+        entries=entries,
+        default_category=default_category,
+        create_folders_root=create_root,
+    )
+    if not started:
+        raise HTTPException(status_code=409, detail="已有正在运行的识别/导入任务，请稍候")
+
+    return {"started": True, "total_images": len(entries), "job": engine.job_state}
+
+
+@app.post("/api/presets/delete")
+def delete_preset(req: PresetDeleteRequest):
+    ok = engine.delete_preset(req.name)
+    return {"ok": ok}
+
+
+@app.post("/api/presets/clear")
+def clear_presets():
+    engine.clear_presets()
+    return {"ok": True}
 
 
 @app.post("/api/library/create-from-photos")

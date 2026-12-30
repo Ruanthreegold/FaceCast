@@ -58,7 +58,7 @@
 | --- | --- |
 | **🧠 本地高精度人脸识别** | 基于 `InsightFace buffalo_l`（ArcFace 512 维特征），跨视频均匀抽帧、自动过滤异性/配角干扰；采用 **20 向量多角度多样性精选** + 质心联合评分，配合增量缓存，新影片秒级扫描。 |
 | **📁 自动分类与二级目录** | 同时兼容**一级目录**（`根目录/人物A/`）与**二级分类目录**（`根目录/地区或风格/人物A/`），支持原生系统目录选择框随时切换片库；卡片只展示 1 张主头像，点击弹出 **4 视角高清画廊**，肉眼 1 秒核对。 |
-| **📷 照片建库 & 🧩 零预设聚类** | 不用先找视频！拖入 **1–5 张清晰照片** 即可秒建人物特征；哪怕一个文件夹都没提前建，也可开启 **零预设全量人脸聚类**，自动按人脸分组，看头像起一次名即整组一键归类。 |
+| **📷 照片建库 & 📚 批量头像图鉴库** | 不用先找视频！支持**拖入 `.zip` 头像包或一次多选上百张人物照片**，自动剥离文件名序号前缀（如 `087 - Name.jpg` → `Name`）、识别性别、过滤 Logo 图并存入独立的**「预设人脸图鉴库」**；**默认不建空文件夹**，扫描影片命中后才按需新建目录！也支持零预设全量人脸聚类。 |
 | **🔍 库内查相似 & 一键合并** | 自动比对已有目录之间的人脸特征，轻松找出 `_待命名` 或重复目录，一键合并影片、字幕与参考照并自动融合双方特征缓存。 |
 | **📜 移动记录 & ↩ 一键撤销** | 仅执行无损移动（自动附带同名 `.vtt` / `.srt` / `.ass` 字幕文件），移动前自动检测重名冲突；所有批次完整记录在 `history.json`，随时**一键无损撤回原位置**，绝不误删文件。 |
 | **⚡ 多线程链接下载（读元数据）** | 可选内置 `yt-dlp` 下载入口，下载前自动解析原站 `cast / uploader / channel` 元数据并推荐对应目录，从源头避免机翻丢名字；支持 **多任务并行（1–4 并发）× 单片多线程分片（4–16 线程）** + 自动检测 `aria2c` 与代理/Cookies 配置。 |
@@ -182,6 +182,7 @@ FaceCast/
 
 - **🧠 Offline Face Recognition (20-Vector Multi-Angle Matching)** — Persistent incremental disk caching; scans new videos in seconds.
 - **📁 Auto-Sorting & 2-Level Folder Hierarchy** — Supports flat (`Root/Person/`) and nested (`Root/Category/Person/`) layouts side-by-side, with native OS folder picker and a clean single-avatar + click-to-open **4-angle gallery modal**.
+- **📚 Batch Avatar Pack → Preset Face Bank (New in v1.2.0)** — Drop a `.zip` avatar pack or hundreds of named face photos (`087 - Name.jpg` → `Name`) to build an offline Preset Face Bank in seconds—auto-detects gender, skips non-face logos, creates **zero empty folders**, and only creates a performer folder when a video matches!
 - **📷 1-Photo Profile Creation & 🧩 Zero-Preset Full Clustering** — Drag 1–5 photos to index a person immediately, or cluster an entire unorganized folder from scratch with zero preset directories.
 - **🔍 Library Deduplication & 1-Click Folder Merge** — Detects duplicate/unnamed folders by face and merges videos, subtitles, photos, and cached embeddings cleanly.
 - **📜 Move History & ↩ 1-Click Undo** — Non-destructive moves (carrying `.vtt` / `.srt` / `.ass` subtitles) with collision protection and full batch rollback.

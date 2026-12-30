@@ -290,11 +290,38 @@
       border-radius: var(--radius);
       padding: 18px;
       display: grid;
-      grid-template-columns: 1.2fr 1fr;
+      grid-template-columns: 1.15fr 1fr;
       gap: 18px;
-      align-items: center;
+      align-items: stretch;
     }
-    @media (max-width: 900px) { .photo-box { grid-template-columns: 1fr; } }
+    @media (max-width: 980px) { .photo-box { grid-template-columns: 1fr; } }
+    .photo-subcard {
+      background: rgba(11, 15, 23, 0.45);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .subtabs {
+      display: inline-flex;
+      gap: 4px;
+      background: var(--bg-elev);
+      padding: 3px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+    }
+    .subtab-btn {
+      background: transparent; border: none; color: var(--text-dim);
+      padding: 5px 12px; border-radius: 7px; font-size: 12.5px; font-weight: 600;
+      cursor: pointer; transition: all 0.15s;
+    }
+    .subtab-btn.active { background: var(--card-hover); color: var(--text); box-shadow: inset 0 0 0 1px var(--border-strong); }
+    .preset-tag {
+      font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px;
+      background: var(--purple-soft); color: #d8b4fe; margin-left: 4px;
+    }
     .dropzone {
       border: 2px dashed var(--border-strong);
       border-radius: 12px;
@@ -643,41 +670,69 @@
       <div class="video-list" id="videoList"></div>
     </section>
 
-    <!-- TAB 2: LIBRARY (+ PHOTO UPLOAD CREATOR) -->
+    <!-- TAB 2: LIBRARY (+ BATCH PRESET AVATAR BANK + SINGLE PHOTO CREATOR) -->
     <section id="panel-library" class="view-panel">
       <div class="photo-box">
-        <div>
-          <div style="font-size:15px;font-weight:700;margin-bottom:4px;">📷 拖入 1 张照片快速新建 / 补充演员特征</div>
-          <p style="font-size:12.5px;color:var(--text-dim);margin-bottom:12px;">
-            不需要提前找视频！拖入 1–5 张清晰正脸照并输入名字，立刻建好该演员的特征档案（存在目录隐藏子文件夹 <code>.face_refs/</code> 中），之后新下载的无名影片自动匹配归类。
-          </p>
-          <div style="display:grid;grid-template-columns:1fr 120px auto;gap:8px;align-items:center;">
-            <input id="photoFolderName" class="text-input" list="performerDatalist" placeholder="人物名或二级路径（如 Creator A 或 分类/Creator A）" />
-            <select id="photoRole" class="role-select" style="height:36px;">
-              <option value="female">女演员</option>
-              <option value="dual">双女主</option>
-              <option value="male">男演员/频道</option>
-            </select>
-            <button class="btn btn-primary" id="btnUploadPhotos">建库提取</button>
+        <!-- Batch Preset Import Card -->
+        <div class="photo-subcard" style="border-color:rgba(168,85,247,0.4);">
+          <div>
+            <div style="font-size:14.5px;font-weight:700;margin-bottom:3px;">📚 批量导入头像包（按文件名自动建「预设人脸图鉴库」）</div>
+            <p style="font-size:12px;color:var(--text-dim);">
+              拖入 <code>.zip</code> 头像包或一次多选上百张照片，自动去除序号前缀（如 <code>087 - Name.jpg</code> → <code>Name</code>）并提取人脸存入图鉴库；默认<b>不建空目录</b>，扫描影片命中后才按需新建文件夹！
+            </p>
+          </div>
+          <div class="dropzone" id="presetDropzone" style="padding:12px;">
+            <input type="file" id="presetFileInput" accept=".zip,image/*" multiple style="display:none;" />
+            <div style="font-size:12.5px;font-weight:600;color:#e9d5ff;" id="presetDropText">📦 点击选择或拖拽 .zip 头像包 / 多张照片到这里</div>
+            <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">支持自动识别性别、过滤无人脸 Logo 图、合并同名多图</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <input id="presetCategoryInput" class="text-input" style="flex:1;min-width:140px;" placeholder="可选二级分类前缀（如 欧美，留空则一级）" />
+            <label style="font-size:12px;color:var(--text-dim);display:inline-flex;align-items:center;gap:5px;cursor:pointer;" title="默认不勾选，仅存入图鉴库，命中影片时才建目录">
+              <input type="checkbox" id="chkPresetCreateDirs" /> 同时预建空目录
+            </label>
+            <button class="btn btn-purple" id="btnImportPresets">🚀 批量导入图鉴</button>
           </div>
         </div>
 
-        <div class="dropzone" id="photoDropzone">
-          <input type="file" id="photoFileInput" accept="image/*" multiple style="display:none;" />
-          <div style="font-size:13px;font-weight:600;color:#bae6fd;">点击选择或拖拽人脸照片到这里</div>
-          <div style="font-size:11.5px;color:var(--text-muted);margin-top:4px;">支持 JPG / PNG / WebP（建议 1–5 张清晰正脸）</div>
-          <div class="dropzone-thumbs" id="photoThumbs"></div>
+        <!-- Single Person Photo Creator -->
+        <div class="photo-subcard">
+          <div>
+            <div style="font-size:14.5px;font-weight:700;margin-bottom:3px;">📷 单人上传参考照（新建 / 强化指定目录）</div>
+            <p style="font-size:12px;color:var(--text-dim);">
+              拖入 1–5 张清晰正脸照并输入名字，立刻建好该目录特征（参考照存在隐藏的 <code>.face_refs/</code> 内）。
+            </p>
+          </div>
+          <div class="dropzone" id="photoDropzone" style="padding:12px;">
+            <input type="file" id="photoFileInput" accept="image/*" multiple style="display:none;" />
+            <div style="font-size:12.5px;font-weight:600;color:#bae6fd;">点击选择或拖拽单人人脸照片到这里</div>
+            <div class="dropzone-thumbs" id="photoThumbs"></div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 105px auto;gap:8px;align-items:center;">
+            <input id="photoFolderName" class="text-input" list="performerDatalist" placeholder="人物名或 分类/人物名" />
+            <select id="photoRole" class="role-select" style="height:36px;">
+              <option value="female">女演员</option>
+              <option value="dual">双女主</option>
+              <option value="male">男演员</option>
+            </select>
+            <button class="btn btn-primary" id="btnUploadPhotos">建库提取</button>
+          </div>
         </div>
       </div>
 
       <div class="lib-toolbar">
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-          <input id="libSearch" class="search-input" placeholder="搜索演员或二级分类..." />
+          <div class="subtabs">
+            <button class="subtab-btn active" id="subtabLocal" onclick="setLibView('local')">📁 我的片库目录 (<span id="localLibCount">0</span>)</button>
+            <button class="subtab-btn" id="subtabPresets" onclick="setLibView('presets')">✨ 预设人脸图鉴库 (<span id="presetLibCount">0</span>)</button>
+          </div>
+          <input id="libSearch" class="search-input" placeholder="搜索人物或分类..." style="width:220px;" />
           <span id="libStatsText" style="font-size:12.5px;color:var(--text-dim);"></span>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;" id="libActionBtns">
           <button class="btn btn-sm btn-success" id="btnFindSimilarLib">🔍 库内查相似 / 合并目录</button>
           <button class="btn btn-sm btn-primary" id="btnIndexMissingRefs">⚡ 补全未建库演员特征</button>
+          <button class="btn btn-sm btn-danger" id="btnClearPresets" style="display:none;">🗑 清空图鉴库</button>
         </div>
       </div>
 
@@ -805,6 +860,9 @@
       libraryData: [],
       libraryCategories: [],
       libCategoryFilter: "__all__",
+      libView: "local", // local | presets
+      presetsData: [],
+      presetFiles: [],
       historyData: [],
       dlTasks: [],
       filter: "all",
@@ -1064,10 +1122,16 @@
 
     async function loadLibrary() {
       try {
-        const data = await api(`/api/library?root_dir=${encodeURIComponent(state.rootDir)}`);
+        const [data, pdata] = await Promise.all([
+          api(`/api/library?root_dir=${encodeURIComponent(state.rootDir)}`),
+          api("/api/presets"),
+        ]);
         state.libraryData = data.folders || [];
         state.libraryCategories = data.categories || [];
-        $("tabBadgeLibrary").textContent = state.libraryData.length;
+        state.presetsData = pdata.presets || [];
+        $("tabBadgeLibrary").textContent = state.libraryData.length + (state.presetsData.length ? `+${state.presetsData.length}` : "");
+        $("localLibCount").textContent = state.libraryData.length;
+        $("presetLibCount").textContent = state.presetsData.length;
         renderLibrary();
       } catch (e) {
         toast(e.message, "err");
@@ -1165,7 +1229,8 @@
       }
 
       const filtered = data.items.filter((it) => state.filter === "all" || it.confidence === state.filter);
-      $("videoListTitle").textContent = `待分类影片（显示 ${filtered.length} / 共 ${s.total} 部 · 演员特征库已建 ${s.indexed_refs_count}/${s.performer_dirs_count}）`;
+      const presetHint = s.presets_count ? ` · 预设图鉴库 ${s.presets_count} 人` : "";
+      $("videoListTitle").textContent = `待分类影片（显示 ${filtered.length} / 共 ${s.total} 部 · 片库特征已建 ${s.indexed_refs_count}/${s.performer_dirs_count}${presetHint}）`;
 
       if (filtered.length === 0) {
         $("videoList").innerHTML = `
@@ -1206,11 +1271,12 @@
                   const scoreText = c.by_filename ? "片名直接命中" : `相似度 ${pct}%${c.role === "male" ? " · 男主" : ""}`;
                   const refList = (c.ref_avatars && c.ref_avatars.length) ? c.ref_avatars : (c.ref_avatar ? [c.ref_avatar] : []);
                   const refAv = renderSingleAvatar(refList, c.folder, "avatar-sm", "无图", true);
+                  const presetBadge = c.is_preset ? `<span class="preset-tag">✨图鉴</span>` : "";
                   return `
                     <div class="cand-chip ${chosen ? "chosen" : ""}" onclick="pickCandidate('${it.id}', '${jsStr(c.folder)}')">
                       ${refAv}
                       <div class="cand-info">
-                        <span class="cand-name" title="${esc(c.folder)}">${esc(c.folder)}</span>
+                        <span class="cand-name" title="${esc(c.folder)}">${esc(c.folder)}${presetBadge}</span>
                         <span class="cand-score ${scoreCls}">${scoreText}</span>
                       </div>
                     </div>`;
@@ -1404,6 +1470,80 @@
     });
 
     // ---------------- Render Library ----------------
+    // ---------------- Batch Preset Import ----------------
+    function handleSelectedPresets(fileList) {
+      const arr = Array.from(fileList || []).filter((f) => f.name.toLowerCase().endsWith(".zip") || f.type.startsWith("image/"));
+      if (!arr.length) { toast("请选择 .zip 头像压缩包或图片文件", "err"); return; }
+      state.presetFiles = arr;
+      const summary = arr.length === 1 ? `已选中：${arr[0].name}` : `已选中 ${arr.length} 个文件`;
+      $("presetDropText").textContent = `✓ ${summary}（点击下方「批量导入图鉴」开始提取）`;
+    }
+
+    const pdz = $("presetDropzone");
+    pdz.addEventListener("click", () => $("presetFileInput").click());
+    $("presetFileInput").addEventListener("change", (e) => handleSelectedPresets(e.target.files));
+    pdz.addEventListener("dragover", (e) => { e.preventDefault(); pdz.classList.add("dragover"); });
+    pdz.addEventListener("dragleave", () => pdz.classList.remove("dragover"));
+    pdz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      pdz.classList.remove("dragover");
+      handleSelectedPresets(e.dataTransfer.files);
+    });
+
+    $("btnImportPresets").addEventListener("click", async () => {
+      if (!state.presetFiles.length) { toast("请先选择或拖入 .zip 头像包或照片", "err"); return; }
+      const fd = new FormData();
+      state.presetFiles.forEach((f) => fd.append("files", f));
+      fd.append("default_category", $("presetCategoryInput").value.trim());
+      fd.append("create_folders", $("chkPresetCreateDirs").checked ? "true" : "false");
+      fd.append("root_dir", state.rootDir);
+
+      const btn = $("btnImportPresets");
+      btn.disabled = true;
+      btn.textContent = "上传中...";
+      try {
+        const res = await api("/api/presets/import", { method: "POST", body: fd });
+        toast(`已上传 ${res.total_images} 张头像，正在后台批量提取人脸特征...`);
+        state.presetFiles = [];
+        $("presetFileInput").value = "";
+        $("presetDropText").textContent = "📦 点击选择或拖拽 .zip 头像包 / 多张照片到这里";
+        state.libView = "presets";
+        startPollingJob();
+      } catch (e) {
+        toast(e.message, "err");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🚀 批量导入图鉴";
+      }
+    });
+
+    $("btnClearPresets").addEventListener("click", async () => {
+      if (!confirm("确定清空预设人脸图鉴库吗？（不会删除你片库里的任何视频和文件夹）")) return;
+      try {
+        await api("/api/presets/clear", { method: "POST" });
+        toast("已清空预设图鉴库");
+        await Promise.all([loadLibrary(), loadScan()]);
+      } catch (e) { toast(e.message, "err"); }
+    });
+
+    async function deletePresetUI(name) {
+      try {
+        await api("/api/presets/delete", { method: "POST", body: JSON.stringify({ name }) });
+        toast(`已从图鉴库移除「${name}」`);
+        await Promise.all([loadLibrary(), loadScan()]);
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    function setLibView(v) {
+      state.libView = v;
+      $("subtabLocal").classList.toggle("active", v === "local");
+      $("subtabPresets").classList.toggle("active", v === "presets");
+      $("btnFindSimilarLib").style.display = v === "local" ? "inline-flex" : "none";
+      $("btnIndexMissingRefs").style.display = v === "local" ? "inline-flex" : "none";
+      $("btnClearPresets").style.display = v === "presets" && state.presetsData.length ? "inline-flex" : "none";
+      renderLibrary();
+    }
+
     function setLibCategory(cat) {
       state.libCategoryFilter = cat;
       renderLibrary();
@@ -1411,6 +1551,49 @@
 
     function renderLibrary() {
       const kw = ($("libSearch")?.value || "").trim().toLowerCase();
+      $("subtabLocal").classList.toggle("active", state.libView === "local");
+      $("subtabPresets").classList.toggle("active", state.libView === "presets");
+      $("btnFindSimilarLib").style.display = state.libView === "local" ? "inline-flex" : "none";
+      $("btnIndexMissingRefs").style.display = state.libView === "local" ? "inline-flex" : "none";
+      $("btnClearPresets").style.display = state.libView === "presets" && state.presetsData.length ? "inline-flex" : "none";
+
+      if (state.libView === "presets") {
+        $("libCategoryPills").style.display = "none";
+        const allP = state.presetsData || [];
+        $("libStatsText").textContent = `图鉴库共收录 ${allP.length} 位人物（扫描影片命中后自动推荐并按需建文件夹）`;
+        const filteredP = allP.filter((p) => !kw || p.name.toLowerCase().includes(kw) || (p.category || "").toLowerCase().includes(kw));
+        if (!filteredP.length) {
+          $("libGrid").innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><h3>${allP.length ? "没有匹配的图鉴人物" : "预设人脸图鉴库还是空的"}</h3><p>直接把 <code>.zip</code> 头像包或几十上百张人物照片拖到左上角卡片里，即可一键批量建库。</p></div>`;
+          return;
+        }
+        $("libGrid").innerHTML = filteredP
+          .map((p) => {
+            const avHtml = renderSingleAvatar(p.avatars, p.name, "avatar-lg", "无图");
+            const catBadge = p.category ? `<span class="cat-tag">${esc(p.category)}</span>` : "";
+            const roleTag = p.role === "male" ? `<span class="tag">男</span>` : `<span class="tag tag-clustered">女</span>`;
+            return `
+              <div class="lib-card">
+                <div class="lib-top">
+                  ${avHtml}
+                  <div style="min-width:0;flex:1;">
+                    <div class="lib-name">${catBadge}${esc(p.name)}</div>
+                    <div class="lib-sub" style="display:flex;gap:6px;align-items:center;margin-top:6px;">
+                      ${roleTag}
+                      <span class="tag tag-high">${p.faces} 特征</span>
+                      <span class="preset-tag">✨图鉴</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="lib-bottom">
+                  <span style="font-size:11.5px;color:var(--text-muted);">命中影片时自动建目录</span>
+                  <button class="btn btn-sm btn-ghost" onclick="deletePresetUI('${jsStr(p.name)}')">移除</button>
+                </div>
+              </div>`;
+          })
+          .join("");
+        return;
+      }
+
       const all = state.libraryData || [];
       const cats = state.libraryCategories || [];
       const indexedCount = all.filter((x) => x.indexed).length;
