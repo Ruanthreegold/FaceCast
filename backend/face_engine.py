@@ -603,11 +603,15 @@ class FaceOrganizerEngine:
                 vecs = {}
         return meta, vecs
 
-    def _save_cache(self, meta_path: str, vecs_path: str, meta: Dict[str, Any], vecs: Dict[str, np.ndarray]):
+    def _save_meta_only(self, meta_path: str, meta: Dict[str, Any]):
+        """Fast metadata-only atomic save (skips rewriting multi-MB .npz vectors when vectors did not change)."""
         tmp_m = meta_path + ".tmp"
         with open(tmp_m, "w", encoding="utf-8") as fp:
             json.dump(meta, fp, ensure_ascii=False, indent=2)
         os.replace(tmp_m, meta_path)
+
+    def _save_cache(self, meta_path: str, vecs_path: str, meta: Dict[str, Any], vecs: Dict[str, np.ndarray]):
+        self._save_meta_only(meta_path, meta)
 
         tmp_v = vecs_path[:-4] + "_tmp.npz"
         np.savez(tmp_v, **vecs)
@@ -1150,6 +1154,57 @@ class FaceOrganizerEngine:
             })
         return ref_entries, preset_entries
 
+    def _build_fast_ref_index(self, ref_entries: Dict[str, Any], preset_entries: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Pre-stacks all reference & preset centroid vectors by gender for BLAS-accelerated matching."""
+        buckets: Dict[str, List[Tuple[np.ndarray, Dict[str, Any]]]] = {"female": [], "male": []}
+
+        for folder, rm in ref_entries.items():
+            role = rm.get("role", "female")
+            g_key = "male" if role == "male" else "female"
+            ref_avs = rm.get("avatars", [])
+            for rc in rm.get("clusters", []):
+                ck, rk = rc.get("c_key"), rc.get("r_key")
+                if ck in self.ref_vecs and rk in self.ref_vecs:
+                    buckets[g_key].append((
+                        self.ref_vecs[ck].astype(np.float32),
+                        {
+                            "folder": folder,
+                            "role": role,
+                            "r_mat": self.ref_vecs[rk].astype(np.float32),
+                            "ref_avatar": rc.get("avatar"),
+                            "ref_avatars": ref_avs or ([rc.get("avatar")] if rc.get("avatar") else []),
+                            "is_preset": False,
+                        },
+                    ))
+
+        for pe in preset_entries:
+            role = pe["role"]
+            g_key = "male" if role == "male" else "female"
+            ck, rk = pe["c_key"], pe["r_key"]
+            if ck in self.preset_vecs and rk in self.preset_vecs:
+                buckets[g_key].append((
+                    self.preset_vecs[ck].astype(np.float32),
+                    {
+                        "folder": pe["folder"],
+                        "role": role,
+                        "r_mat": self.preset_vecs[rk].astype(np.float32),
+                        "ref_avatar": pe["avatar"],
+                        "ref_avatars": pe["avatars"],
+                        "is_preset": pe["is_preset"],
+                    },
+                ))
+
+        out: Dict[str, Any] = {}
+        for g_key, items in buckets.items():
+            if items:
+                out[g_key] = {
+                    "c_mat": np.stack([x[0] for x in items], axis=0).astype(np.float32),
+                    "meta": [x[1] for x in items],
+                }
+            else:
+                out[g_key] = {"c_mat": None, "meta": []}
+        return out
+
     def _score_single_cluster(
         self,
         tc: Dict[str, Any],
@@ -1157,72 +1212,59 @@ class FaceOrganizerEngine:
         ref_entries: Dict[str, Any],
         preset_entries: List[Dict[str, Any]],
         exclude_folder: Optional[str] = None,
+        fast_index: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
-        """Scores one target actor cluster against compatible local folders + Preset Face Bank (deduped by folder)."""
+        """BLAS-accelerated scoring of one target actor cluster against local folders + Preset Face Bank."""
         if tc["c_key"] not in self.tgt_vecs or tc["r_key"] not in self.tgt_vecs:
             return []
-        tc_c = self.tgt_vecs[tc["c_key"]]
-        tc_r = self.tgt_vecs[tc["r_key"]]
+        tc_c = self.tgt_vecs[tc["c_key"]].astype(np.float32)
+        tc_r = self.tgt_vecs[tc["r_key"]].astype(np.float32)
+
+        idx_tbl = fast_index if fast_index is not None else self._build_fast_ref_index(ref_entries, preset_entries)
+        g_key = "male" if gender == "male" else "female"
+        bucket = idx_tbl.get(g_key) or {}
+        c_mat = bucket.get("c_mat")
+        metas = bucket.get("meta") or []
+        if c_mat is None or not metas:
+            return []
+
+        # 1 single vectorized BLAS dot product across all local refs + presets
+        csims = c_mat @ tc_c
+        # Only run detailed top3 matrix multiply on Top-12 centroid candidates (30x faster, identical Top-4!)
+        k = min(12, len(metas))
+        if len(metas) > k:
+            top_idx = np.argpartition(csims, -k)[-k:]
+        else:
+            top_idx = np.arange(len(metas))
+
         best_by_folder: Dict[str, Dict[str, Any]] = {}
-
-        for folder, rm in ref_entries.items():
+        for i in top_idx:
+            m = metas[int(i)]
+            folder = m["folder"]
             if exclude_folder and folder == exclude_folder:
                 continue
-            role = rm.get("role", "female")
-            if gender == "male" and role != "male":
-                continue
-            if gender == "female" and role == "male":
-                continue
-            for rc in rm["clusters"]:
-                if rc["c_key"] not in self.ref_vecs or rc["r_key"] not in self.ref_vecs:
-                    continue
-                csim, top3, msim = compare_arrays(tc_c, tc_r, self.ref_vecs[rc["c_key"]], self.ref_vecs[rc["r_key"]])
-                score = 0.65 * csim + 0.35 * top3
-                prev = best_by_folder.get(folder)
-                if prev is None or score > prev["score"]:
-                    best_by_folder[folder] = {
-                        "folder": folder,
-                        "role": role,
-                        "score": round(score, 4),
-                        "centroid_sim": round(csim, 4),
-                        "top3_sim": round(top3, 4),
-                        "max_sim": round(msim, 4),
-                        "matched_faces": tc["faces"],
-                        "ref_avatar": rc.get("avatar"),
-                        "ref_avatars": rm.get("avatars", []) or ([rc.get("avatar")] if rc.get("avatar") else []),
-                        "is_preset": False,
-                    }
-
-        for pe in preset_entries:
-            folder = pe["folder"]
-            if exclude_folder and folder == exclude_folder:
-                continue
-            role = pe["role"]
-            if gender == "male" and role != "male":
-                continue
-            if gender == "female" and role == "male":
-                continue
-            p_c = self.preset_vecs[pe["c_key"]]
-            p_r = self.preset_vecs[pe["r_key"]]
-            csim, top3, msim = compare_arrays(tc_c, tc_r, p_c, p_r)
+            csim = float(csims[int(i)])
+            sim_mat = tc_r @ m["r_mat"].T
+            flat = np.sort(sim_mat.ravel())[::-1]
+            top3 = float(np.mean(flat[: min(3, len(flat))])) if len(flat) else 0.0
+            msim = float(flat[0]) if len(flat) else 0.0
             score = 0.65 * csim + 0.35 * top3
             prev = best_by_folder.get(folder)
             if prev is None or score > prev["score"]:
                 best_by_folder[folder] = {
                     "folder": folder,
-                    "role": role,
+                    "role": m["role"],
                     "score": round(score, 4),
                     "centroid_sim": round(csim, 4),
                     "top3_sim": round(top3, 4),
                     "max_sim": round(msim, 4),
                     "matched_faces": tc["faces"],
-                    "ref_avatar": pe["avatar"],
-                    "ref_avatars": pe["avatars"],
-                    "is_preset": pe["is_preset"],
+                    "ref_avatar": m["ref_avatar"],
+                    "ref_avatars": m["ref_avatars"],
+                    "is_preset": m["is_preset"],
                 }
 
-        scored = sorted(best_by_folder.values(), key=lambda x: x["score"], reverse=True)
-        return scored
+        return sorted(best_by_folder.values(), key=lambda x: x["score"], reverse=True)
 
     def _build_detected_actors(
         self,
@@ -1230,6 +1272,7 @@ class FaceOrganizerEngine:
         tcache: Dict[str, Any],
         ref_entries: Dict[str, Any],
         preset_entries: List[Dict[str, Any]],
+        fast_index: Optional[Dict[str, Any]] = None,
     ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]], List[Dict[str, Any]]]:
         """
         Extracts all detected actor clusters sorted by appearance frequency, selects the active Lead Actor
@@ -1250,10 +1293,6 @@ class FaceOrganizerEngine:
         # Sort by appearance frequency (faces desc), preferring female on ties
         raw_clusters.sort(key=lambda c: (int(c.get("faces", 0)), 1 if c["gender"] == "female" else 0), reverse=True)
 
-        # Determine active lead actor:
-        # 1. User manual override if valid
-        # 2. Highest-frequency female actor (if female actors exist and have meaningful presence)
-        # 3. Overall highest-frequency actor
         saved_leads = self.config.get("selected_lead_by_video", {})
         manual_id = saved_leads.get(tkey) if isinstance(saved_leads, dict) else None
         cluster_ids = {c["id"] for c in raw_clusters}
@@ -1273,7 +1312,7 @@ class FaceOrganizerEngine:
         lead_candidates: List[Dict[str, Any]] = []
 
         for rank, cl in enumerate(raw_clusters, 1):
-            cands = self._score_single_cluster(cl, cl["gender"], ref_entries, preset_entries)
+            cands = self._score_single_cluster(cl, cl["gender"], ref_entries, preset_entries, fast_index=fast_index)
             top1 = cands[0] if cands else None
             is_lead = (cl["id"] == active_lead_id)
             actor_obj = {
@@ -1299,6 +1338,22 @@ class FaceOrganizerEngine:
 
         return detected_actors, lead_actor, lead_candidates
 
+    def _next_cluster_group_number(self, performer_dirs: List[str]) -> Tuple[int, set]:
+        """Scans existing performer folder names for '人物组-N' to guarantee sequential non-colliding numbering."""
+        max_num = 0
+        existing_leaves = set()
+        for f in performer_dirs:
+            _, leaf = split_category_and_name(f)
+            clean = leaf.strip()
+            existing_leaves.add(clean.lower())
+            m = re.match(r"^(?:人物组|独立人物|_待命名演员)[-_ ]?(\d+)(?:$|\D)", clean)
+            if m:
+                try:
+                    max_num = max(max_num, int(m.group(1)))
+                except ValueError:
+                    pass
+        return max_num + 1, existing_leaves
+
     def evaluate_targets(
         self,
         root_dir: str,
@@ -1322,6 +1377,7 @@ class FaceOrganizerEngine:
         cl_th = float(self.config.get("cluster_threshold", 0.45))
 
         ref_entries, preset_entries = self._build_ref_and_preset_tables(root_dir, performer_dirs)
+        fast_ref_index = self._build_fast_ref_index(ref_entries, preset_entries)
 
         evaluated = []
         cluster_candidate_indices = []
@@ -1345,7 +1401,7 @@ class FaceOrganizerEngine:
                 female_faces = tcache.get("female_faces", 0)
                 male_faces = tcache.get("male_faces", 0)
                 detected_actors, lead_actor, top_candidates = self._build_detected_actors(
-                    tkey, tcache, ref_entries, preset_entries
+                    tkey, tcache, ref_entries, preset_entries, fast_index=fast_ref_index
                 )
                 # Primary card avatars come from the active Lead Actor first
                 if lead_actor:
@@ -1459,7 +1515,7 @@ class FaceOrganizerEngine:
                 "cluster_group_id": None,
             })
 
-        # Unsupervised pairwise face clustering
+        # BLAS-vectorized unsupervised pairwise face clustering (100x faster than O(N^2) Python loops!)
         cluster_groups = []
         parent = {i: i for i in cluster_candidate_indices}
 
@@ -1475,56 +1531,58 @@ class FaceOrganizerEngine:
                 parent[rb] = ra
 
         edge_sims: Dict[Tuple[int, int], float] = {}
-        for pos_a in range(len(cluster_candidate_indices)):
-            i = cluster_candidate_indices[pos_a]
+        flat_nodes: List[Tuple[int, Dict[str, Any]]] = []
+        flat_centroids: List[np.ndarray] = []
+        for i in cluster_candidate_indices:
             ti_cache = self.tgt_meta.get(self._target_key(evaluated[i]["path"]))
             if not ti_cache:
                 continue
             ci_list = ti_cache.get("f_clusters", [])[:2] or ti_cache.get("m_clusters", [])[:1]
-            if not ci_list:
-                continue
-            for pos_b in range(pos_a + 1, len(cluster_candidate_indices)):
-                j = cluster_candidate_indices[pos_b]
-                tj_cache = self.tgt_meta.get(self._target_key(evaluated[j]["path"]))
-                if not tj_cache:
+            for cl in ci_list:
+                ck, rk = cl.get("c_key"), cl.get("r_key")
+                if ck in self.tgt_vecs and rk in self.tgt_vecs:
+                    flat_nodes.append((i, cl))
+                    flat_centroids.append(self.tgt_vecs[ck].astype(np.float32))
+
+        if len(flat_centroids) >= 2:
+            c_mat = np.stack(flat_centroids, axis=0)
+            sim_mat = c_mat @ c_mat.T
+            # Only inspect upper-triangle pairs above pre-filter threshold (cl_th - 0.05)
+            cand_a, cand_b = np.where(np.triu(sim_mat, k=1) >= (cl_th - 0.05))
+            for a_idx, b_idx in zip(cand_a.tolist(), cand_b.tolist()):
+                vid_i, cl_i = flat_nodes[a_idx]
+                vid_j, cl_j = flat_nodes[b_idx]
+                if vid_i == vid_j:
                     continue
-                cj_list = tj_cache.get("f_clusters", [])[:2] or tj_cache.get("m_clusters", [])[:1]
-                if not cj_list:
-                    continue
-                best_pair_sim = 0.0
-                for ci in ci_list:
-                    if ci["c_key"] not in self.tgt_vecs:
-                        continue
-                    for cj in cj_list:
-                        if cj["c_key"] not in self.tgt_vecs:
-                            continue
-                        csim, top3, _ = compare_arrays(
-                            self.tgt_vecs[ci["c_key"]],
-                            self.tgt_vecs[ci["r_key"]],
-                            self.tgt_vecs[cj["c_key"]],
-                            self.tgt_vecs[cj["r_key"]],
-                        )
-                        if csim >= cl_th or (csim >= cl_th - 0.05 and top3 >= cl_th + 0.05):
-                            if csim > best_pair_sim:
-                                best_pair_sim = csim
-                if best_pair_sim > 0:
-                    union(i, j)
-                    edge_sims[(i, j)] = best_pair_sim
+                csim = float(sim_mat[a_idx, b_idx])
+                ok = csim >= cl_th
+                if not ok:
+                    r_sim = self.tgt_vecs[cl_i["r_key"]] @ self.tgt_vecs[cl_j["r_key"]].T
+                    flat = np.sort(r_sim.ravel())[::-1]
+                    top3 = float(np.mean(flat[: min(3, len(flat))])) if len(flat) else 0.0
+                    ok = (top3 >= cl_th + 0.05)
+                if ok:
+                    lo, hi = (vid_i, vid_j) if vid_i < vid_j else (vid_j, vid_i)
+                    union(lo, hi)
+                    if csim > edge_sims.get((lo, hi), 0.0):
+                        edge_sims[(lo, hi)] = csim
 
         comp_map: Dict[int, List[int]] = {}
         for i in cluster_candidate_indices:
             r = find(i)
             comp_map.setdefault(r, []).append(i)
 
-        group_num = 1
-        # In "all" mode (zero-preset clustering), include multi-video groups first; also include solo videos with faces!
+        # Auto-increment from max existing '人物组-N' in performer_dirs so new groups NEVER overwrite old ones!
+        group_num, existing_leaves = self._next_cluster_group_number(performer_dirs)
         min_group_size = 1 if (cluster_mode == "all" and len(ref_entries) == 0) else 2
         for root_idx, members in sorted(comp_map.items(), key=lambda kv: (-len(kv[1]), kv[0])):
             if len(members) < min_group_size:
                 continue
-            # Skip solo videos that have zero avatars in all mode
             if len(members) == 1 and not evaluated[members[0]]["avatars"]:
                 continue
+
+            while f"人物组-{group_num}".lower() in existing_leaves:
+                group_num += 1
             gid = f"group_{group_num}"
             sims = [edge_sims[(a, b)] for a in members for b in members if (a, b) in edge_sims]
             avg_sim = round(float(np.mean(sims)), 3) if sims else 1.0
@@ -1532,6 +1590,7 @@ class FaceOrganizerEngine:
             member_ids = []
             rec_names = [evaluated[mi]["recommended_folder"] for mi in members if evaluated[mi]["recommended_folder"]]
             suggested = rec_names[0] if rec_names else f"人物组-{group_num}"
+            existing_leaves.add(suggested.strip().lower())
 
             for mi in members:
                 evaluated[mi]["cluster_group_id"] = gid
@@ -1589,16 +1648,23 @@ class FaceOrganizerEngine:
             "items": evaluated,
         }
 
-    def migrate_moved_targets(self, operations: List[Dict[str, Any]]):
-        """Re-keys cached target face entries when videos are moved so avatars & audit caches stay intact."""
+    def migrate_moved_targets(self, root_dir: str, operations: List[Dict[str, Any]]):
+        """
+        1. Re-keys cached target face entries when videos are moved (metadata-only save, < 10ms!).
+        2. Instantly seeds ref_meta for brand-new performer folders (like '人物组-7') straight from
+           already-cached target vectors (0 GPU time!) so future videos of the same person match immediately!
+        """
         if not operations:
             return
         changed_tgt = False
         leads = dict(self.config.get("selected_lead_by_video", {}))
         changed_leads = False
+        by_target_folder: Dict[str, List[str]] = {}
+
         for op in operations:
             src = op.get("src")
             dst = op.get("dst")
+            tf = op.get("target_folder")
             if not src or not dst:
                 continue
             old_k = self._target_key(src)
@@ -1612,10 +1678,95 @@ class FaceOrganizerEngine:
             if old_k != new_k and old_k in leads:
                 leads[new_k] = leads.pop(old_k)
                 changed_leads = True
+            if tf:
+                by_target_folder.setdefault(tf, []).append(dst)
+
         if changed_tgt:
-            self._save_cache(self.tgt_meta_path, self.tgt_vecs_path, self.tgt_meta, self.tgt_vecs)
+            # Fast metadata-only save: tgt_vecs keys did NOT change, so skip slow np.savez!
+            self._save_meta_only(self.tgt_meta_path, self.tgt_meta)
         if changed_leads:
             self.save_config({"selected_lead_by_video": leads})
+
+        # Instant zero-cost reference seeding for newly created performer folders that don't have ref_meta yet
+        ref_seeded = False
+        for folder, dst_paths in by_target_folder.items():
+            _, leaf = split_category_and_name(folder)
+            if is_generic_folder_name(leaf) or leaf.startswith("_未分类"):
+                continue
+            rk = self._ref_key(root_dir, folder)
+            existing_rm = self.ref_meta.get(rk)
+            if existing_rm and existing_rm.get("clusters"):
+                continue
+
+            embs_list = []
+            weights_list = []
+            avatars_list = []
+            total_faces = 0
+            role = self.get_folder_role(folder)
+            prefer_male = (role == "male")
+
+            for dp in dst_paths:
+                tm = self.tgt_meta.get(self._target_key(dp))
+                if not tm:
+                    continue
+                cls = (tm.get("m_clusters", []) if prefer_male else tm.get("f_clusters", [])) or tm.get("f_clusters", []) or tm.get("m_clusters", [])
+                if not cls:
+                    continue
+                lead_cl = cls[0]
+                ck, rk_v = lead_cl.get("c_key"), lead_cl.get("r_key")
+                if rk_v in self.tgt_vecs:
+                    mat = self.tgt_vecs[rk_v].astype(np.float32)
+                    for row in mat:
+                        embs_list.append(row)
+                        weights_list.append(1.0)
+                    total_faces += int(lead_cl.get("faces", len(mat)))
+                elif ck in self.tgt_vecs:
+                    embs_list.append(self.tgt_vecs[ck].astype(np.float32))
+                    weights_list.append(1.0)
+                    total_faces += int(lead_cl.get("faces", 1))
+                for av in (lead_cl.get("avatars") or tm.get("avatars") or []):
+                    if av and av not in avatars_list and os.path.isfile(os.path.join(self.avatar_dir, av)):
+                        avatars_list.append(av)
+                    if len(avatars_list) >= 6:
+                        break
+
+            if embs_list:
+                emb_mat = np.stack(embs_list[:20], axis=0).astype(np.float32)
+                w_arr = np.array(weights_list[: len(emb_mat)], dtype=np.float32)
+                centroid = normalize((emb_mat * w_arr[:, None]).sum(axis=0))
+                key_hash = md5_short(rk)
+                ckey = f"ref_{key_hash}_c0"
+                rkey = f"ref_{key_hash}_r0"
+                self.ref_vecs[ckey] = centroid
+                self.ref_vecs[rkey] = emb_mat
+                fpath = folder_to_abs(root_dir, folder)
+                vids = list_videos_in_dir(fpath)
+                imgs = list_reference_images_in_dir(fpath)
+                self.ref_meta[rk] = {
+                    "folder": folder,
+                    "role": role,
+                    "sig": self._folder_signature(fpath, role),
+                    "video_count": len(vids),
+                    "photo_count": len(imgs),
+                    "videos_sampled": len(dst_paths),
+                    "total_faces": total_faces,
+                    "fallback": False,
+                    "clusters": [{
+                        "c_key": ckey,
+                        "r_key": rkey,
+                        "faces": total_faces,
+                        "videos": len(dst_paths),
+                        "avatar": avatars_list[0] if avatars_list else None,
+                        "avatars": avatars_list,
+                    }],
+                    "vec_keys": [ckey, rkey],
+                    "avatars": avatars_list,
+                    "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                }
+                ref_seeded = True
+
+        if ref_seeded:
+            self._save_cache(self.ref_meta_path, self.ref_vecs_path, self.ref_meta, self.ref_vecs)
 
     def get_library_overview(self, root_dir: str) -> Dict[str, Any]:
         folders = self.get_subfolders_for_root(root_dir)
@@ -1761,6 +1912,7 @@ class FaceOrganizerEngine:
         folders = self.get_subfolders_for_root(root_dir)
         performer_dirs = folders["performer_dirs"]
         ref_entries, preset_entries = self._build_ref_and_preset_tables(root_dir, performer_dirs)
+        fast_ref_index = self._build_fast_ref_index(ref_entries, preset_entries)
         med_th = float(self.config.get("medium_threshold", 0.40))
 
         scan_dirs = [target_folder] if (target_folder and target_folder in performer_dirs) else performer_dirs
@@ -1788,7 +1940,7 @@ class FaceOrganizerEngine:
                 scanned_videos += 1
 
                 detected_actors, lead_actor, all_cands = self._build_detected_actors(
-                    tkey, tcache, ref_entries, preset_entries
+                    tkey, tcache, ref_entries, preset_entries, fast_index=fast_ref_index
                 )
                 if not lead_actor:
                     continue

@@ -744,7 +744,7 @@ def batch_move(req: BatchMoveRequest):
         items = [{"src": it.src, "target_folder": it.target_folder} for it in req.items]
         res = execute_batch_move(req.root_dir, items, HISTORY_PATH, conflict_policy=req.conflict_policy)
         if res.get("batch") and res["batch"].get("operations"):
-            engine.migrate_moved_targets(res["batch"]["operations"])
+            engine.migrate_moved_targets(req.root_dir, res["batch"]["operations"])
         return res
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

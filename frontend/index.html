@@ -1917,9 +1917,10 @@
                 </div>
                 <div class="cluster-members">${membersHtml}</div>
                 <div class="cluster-action">
-                  <input class="folder-input" list="performerDatalist" id="clusterInput_${g.group_id}" value="${esc(g.suggested_name)}" placeholder="输入新演员名或选择已有演员..." />
+                  <input class="folder-input" list="performerDatalist" id="clusterInput_${g.group_id}" value="${esc(g.suggested_name)}" placeholder="输入新演员名或选择已有演员..." oninput="updateClusterHint('${g.group_id}', this.value)" />
                   <button class="btn btn-primary" onclick="moveClusterGroup('${g.group_id}')">整组归类</button>
                 </div>
+                <div id="clusterHint_${g.group_id}" style="font-size:11.5px;color:var(--green);">✨ 自动顺延新编号，将新建独立目录（不覆盖已有分组）</div>
               </div>`;
           })
           .join("");
@@ -2199,11 +2200,34 @@
       await doMove([{ src: item.path, target_folder: tf }]);
     }
 
+    function updateClusterHint(gid, val) {
+      const el = $("clusterHint_" + gid);
+      if (!el) return;
+      const clean = (val || "").trim();
+      const exists = (state.scanData?.performer_dirs || []).some((d) => d === clean || d.split("/").pop() === clean);
+      if (!clean) {
+        el.style.color = "var(--text-muted)";
+        el.textContent = "请输入目标演员文件夹名称";
+      } else if (exists) {
+        el.style.color = "var(--amber)";
+        el.textContent = `⚠ 目录「${clean}」已存在，点击归类将合并进入该目录`;
+      } else {
+        el.style.color = "var(--green)";
+        el.textContent = `✨ 将新建目录「${clean}」并自动入库人脸特征`;
+      }
+    }
+
     async function moveClusterGroup(gid) {
       const group = (state.scanData?.cluster_groups || []).find((g) => g.group_id === gid);
       const tf = ($("clusterInput_" + gid)?.value || "").trim();
       if (!group) return;
       if (!tf) { toast("请输入该组的目标演员名称", "err"); return; }
+      const exists = (state.scanData?.performer_dirs || []).some((d) => d === tf);
+      if (exists && /^人物组[-_ ]?\d+/.test(tf.split("/").pop())) {
+        if (!confirm(`⚠ 目录「${tf}」已经存在！确定要把这 ${group.members.length} 部影片合并进已有的「${tf}」吗？\n（如果是不同演员，请点取消并改一个新名字）`)) {
+          return;
+        }
+      }
       await doMove(group.members.map((m) => ({ src: m.path, target_folder: tf })));
     }
 
@@ -2221,9 +2245,16 @@
         if (res.skipped_count) extra.push(`跳过 ${res.skipped_count} 个`);
         toast(`成功移动 ${res.moved_count} 部影片${extra.length ? "（" + extra.join(" · ") + "）" : ""}`);
         state.selected.clear();
-        await Promise.all([loadScan(), loadLibrary(), loadHistory()]);
+        // Fast instant refresh: await ONLY the active view first; refresh other tabs silently in background
         if (state.activeTab === "browser" && state.browserSelectedActor) {
           await openBrowserActor(state.browserSelectedActor);
+          loadLibrary(); loadScan(); loadHistory();
+        } else if (state.activeTab === "library") {
+          await loadLibrary();
+          loadScan(); loadHistory();
+        } else {
+          await loadScan();
+          loadLibrary(); loadHistory();
         }
         window.scrollTo(0, y);
       } catch (e) {
