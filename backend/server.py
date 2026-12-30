@@ -1,14 +1,16 @@
 import io
 import os
+import re
 import sys
 import signal
 import zipfile
+import mimetypes
 import platform
 import threading
 from typing import List, Optional, Dict
 
-from fastapi import FastAPI, HTTPException, Query, UploadFile, File, Form
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import FastAPI, HTTPException, Query, UploadFile, File, Form, Request
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -51,9 +53,11 @@ os.makedirs(DATA_DIR, exist_ok=True)
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 
 from face_engine import FaceOrganizerEngine, decode_zip_filename
+from dedup_engine import VideoDedupEngine
 from downloader import DownloadManager, probe_video_url
 from file_ops import (
     IMAGE_EXTS,
+    VIDEO_EXTS,
     get_platform_info,
     execute_batch_move,
     undo_batch_move,
@@ -64,9 +68,15 @@ from file_ops import (
     open_with_default_app,
     pick_directory_dialog,
     save_reference_photo_bytes,
+    trash_video_files,
+    rename_video_file,
+    get_parent_dir,
+    find_companions,
+    split_category_and_name,
 )
 
 engine = FaceOrganizerEngine(DATA_DIR, app_dir=BASE_APP_DIR)
+dedup_engine = VideoDedupEngine(DATA_DIR)
 dl_manager = DownloadManager(
     get_aliases_fn=lambda: engine.config.get("aliases", {}),
     get_concurrency_fn=lambda: engine.config.get("download_concurrency", 3),
@@ -110,6 +120,39 @@ class MoveItem(BaseModel):
 class BatchMoveRequest(BaseModel):
     root_dir: str
     items: List[MoveItem]
+    conflict_policy: str = "rename"
+
+
+class SelectLeadRequest(BaseModel):
+    video_path: str
+    cluster_id: str
+
+
+class BatchRoleUpdateRequest(BaseModel):
+    root_dir: str
+    folders: List[str]
+    role: str
+
+
+class BatchCategoryMoveRequest(BaseModel):
+    root_dir: str
+    folders: List[str]
+    category: str = ""
+
+
+class TrashFilesRequest(BaseModel):
+    root_dir: str
+    paths: List[str]
+
+
+class RenameVideoRequest(BaseModel):
+    root_dir: str
+    path: str
+    new_name: str
+
+
+class DedupStartRequest(BaseModel):
+    root_dir: str
 
 
 class UndoRequest(BaseModel):
@@ -203,6 +246,113 @@ def serve_avatar(filename: str):
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="Avatar not found")
     return FileResponse(path, media_type="image/jpeg")
+
+
+@app.get("/thumbs/{filename}")
+def serve_thumb(filename: str):
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    path = os.path.join(dedup_engine.thumb_dir, filename)
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Thumb not found")
+    return FileResponse(path, media_type="image/jpeg")
+
+
+def _assert_safe_video_path(path: str) -> str:
+    norm = os.path.realpath(path)
+    if not os.path.isfile(norm):
+        raise HTTPException(status_code=404, detail="视频文件不存在")
+    _, ext = os.path.splitext(norm)
+    if ext.lower() not in VIDEO_EXTS:
+        raise HTTPException(status_code=403, detail="不支持的文件类型")
+    # Containment check against configured root_dir or recent_dirs
+    allowed_roots = [engine.config.get("root_dir", "")] + list(engine.config.get("recent_dirs", []))
+    allowed_reals = [os.path.realpath(r) for r in allowed_roots if r and os.path.isdir(r)]
+    if allowed_reals and not any(norm.startswith(r + os.sep) for r in allowed_reals):
+        raise HTTPException(status_code=403, detail="安全限制：视频不在已加载片库目录内")
+    return norm
+
+
+@app.get("/api/video/stream")
+def stream_video(request: Request, path: str = Query(...)):
+    """Local HTTP 206 Range streaming endpoint for smooth HTML5 video playback & instant seeking."""
+    real_path = _assert_safe_video_path(path)
+    file_size = os.path.getsize(real_path)
+    mime_type, _ = mimetypes.guess_type(real_path)
+    if not mime_type:
+        ext = os.path.splitext(real_path)[1].lower()
+        mime_type = {
+            ".mp4": "video/mp4",
+            ".m4v": "video/mp4",
+            ".webm": "video/webm",
+            ".mov": "video/quicktime",
+            ".mkv": "video/x-matroska",
+        }.get(ext, "application/octet-stream")
+
+    range_header = request.headers.get("range")
+    chunk_size = 1024 * 1024  # 1 MB streaming chunks
+
+    def iter_file(start: int, end: int):
+        with open(real_path, "rb") as fp:
+            fp.seek(start)
+            remaining = end - start + 1
+            while remaining > 0:
+                data = fp.read(min(chunk_size, remaining))
+                if not data:
+                    break
+                remaining -= len(data)
+                yield data
+
+    if range_header:
+        m = re.match(r"bytes=(\d*)-(\d*)", range_header.strip())
+        if not m:
+            raise HTTPException(status_code=416, detail="Invalid Range header")
+        s_str, e_str = m.group(1), m.group(2)
+        start = int(s_str) if s_str else 0
+        end = int(e_str) if e_str else min(start + chunk_size * 4 - 1, file_size - 1)
+        if start >= file_size:
+            raise HTTPException(status_code=416, detail="Range not satisfiable")
+        end = min(end, file_size - 1)
+        content_len = end - start + 1
+        headers = {
+            "Content-Range": f"bytes {start}-{end}/{file_size}",
+            "Accept-Ranges": "bytes",
+            "Content-Length": str(content_len),
+        }
+        return StreamingResponse(iter_file(start, end), status_code=206, media_type=mime_type, headers=headers)
+
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(file_size),
+    }
+    return StreamingResponse(iter_file(0, file_size - 1), status_code=200, media_type=mime_type, headers=headers)
+
+
+@app.get("/api/video/subtitle")
+def get_video_subtitle(path: str = Query(...)):
+    """Returns companion .vtt (or converts .srt on-the-fly) as WebVTT for HTML5 <track>."""
+    real_path = _assert_safe_video_path(path)
+    comps = find_companions(real_path)
+    chosen = next((c for c in comps if c.lower().endswith(".vtt")), None) or next(
+        (c for c in comps if c.lower().endswith(".srt")), None
+    )
+    if not chosen:
+        raise HTTPException(status_code=404, detail="无附属字幕")
+    try:
+        with open(chosen, "rb") as fp:
+            raw = fp.read()
+        for enc in ("utf-8-sig", "utf-8", "gb18030", "latin-1"):
+            try:
+                text = raw.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        if chosen.lower().endswith(".srt"):
+            vtt_body = re.sub(r"(\d{2}:\d{2}:\d{2}),(\d{3})", r"\1.\2", text.replace("\r\n", "\n"))
+            text = "WEBVTT\n\n" + vtt_body
+        return Response(content=text, media_type="text/vtt; charset=utf-8")
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.get("/api/config")
@@ -472,9 +622,141 @@ def merge_folders(req: MergeRequest):
 def batch_move(req: BatchMoveRequest):
     try:
         items = [{"src": it.src, "target_folder": it.target_folder} for it in req.items]
-        return execute_batch_move(req.root_dir, items, HISTORY_PATH)
+        return execute_batch_move(req.root_dir, items, HISTORY_PATH, conflict_policy=req.conflict_policy)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/target/select-lead")
+def select_target_lead(req: SelectLeadRequest):
+    try:
+        engine.set_target_lead(req.video_path, req.cluster_id)
+        return {"ok": True, "video_path": req.video_path, "cluster_id": req.cluster_id}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/audit/results")
+def get_audit_results(
+    root_dir: Optional[str] = Query(default=None),
+    folder: Optional[str] = Query(default=None),
+):
+    rdir = root_dir or engine.config["root_dir"]
+    if not os.path.isdir(rdir):
+        raise HTTPException(status_code=400, detail=f"目录不存在: {rdir}")
+    return engine.evaluate_library_audit(rdir, target_folder=folder or None)
+
+
+@app.post("/api/library/role-batch")
+def update_folder_role_batch(req: BatchRoleUpdateRequest):
+    if req.role not in {"female", "male", "dual"}:
+        raise HTTPException(status_code=400, detail="role 必须是 female / male / dual")
+    for f in req.folders:
+        engine.set_folder_role(req.root_dir, f, req.role)
+    return {"ok": True, "count": len(req.folders), "role": req.role}
+
+
+@app.post("/api/library/move-category")
+def move_folders_to_category(req: BatchCategoryMoveRequest):
+    cat_clean = req.category.replace("\\", "/").strip("/")
+    moved = []
+    errors = []
+    for f in req.folders:
+        _, leaf = split_category_and_name(f)
+        new_rel = f"{cat_clean}/{leaf}" if cat_clean else leaf
+        if new_rel == f:
+            continue
+        try:
+            res = rename_performer_folder(req.root_dir, f, new_rel)
+            engine.migrate_renamed_folder(req.root_dir, res["old_name"], res["new_name"])
+            moved.append(res)
+        except Exception as e:
+            errors.append(f"{f}: {e}")
+    return {"ok": True, "moved_count": len(moved), "moved": moved, "errors": errors}
+
+
+# ---------------- Visual Library Browser & File Manager ----------------
+
+@app.get("/api/browser/folder")
+def browse_folder_videos(
+    root_dir: Optional[str] = Query(default=None),
+    folder: str = Query(...),
+):
+    rdir = root_dir or engine.config["root_dir"]
+    if not os.path.isdir(rdir):
+        raise HTTPException(status_code=400, detail=f"目录不存在: {rdir}")
+    try:
+        vids = dedup_engine.get_folder_videos_with_thumbs(rdir, folder, generate_missing=True)
+        return {"root_dir": rdir, "folder": folder, "count": len(vids), "videos": vids}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/file/rename")
+def api_rename_video(req: RenameVideoRequest):
+    try:
+        return {"ok": True, **rename_video_file(req.root_dir, req.path, req.new_name)}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/file/trash")
+def api_trash_videos(req: TrashFilesRequest):
+    try:
+        return {"ok": True, **trash_video_files(req.root_dir, req.paths)}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/os/parent-dir")
+def api_parent_dir(req: PathRequest):
+    return {"parent": get_parent_dir(req.path)}
+
+
+# ---------------- Video Deduplication (8-Frame Visual Fingerprint) ----------------
+
+@app.post("/api/dedup/start")
+def dedup_start(req: DedupStartRequest):
+    if not os.path.isdir(req.root_dir):
+        raise HTTPException(status_code=400, detail=f"目录不存在: {req.root_dir}")
+    _, ignored = engine.get_folder_modes(req.root_dir)
+    started = dedup_engine.start_dedup_scan(req.root_dir, ignored_folders=ignored)
+    if not started:
+        raise HTTPException(status_code=409, detail="已有正在运行的查重扫描任务")
+    return {"started": True, "job": dedup_engine.job_state}
+
+
+@app.get("/api/dedup/status")
+def dedup_status():
+    return dedup_engine.job_state
+
+
+@app.post("/api/dedup/pause")
+def dedup_pause():
+    return {"ok": dedup_engine.pause(), "paused": dedup_engine.job_state.get("paused", False)}
+
+
+@app.post("/api/dedup/resume")
+def dedup_resume():
+    return {"ok": dedup_engine.resume(), "paused": dedup_engine.job_state.get("paused", False)}
+
+
+@app.post("/api/dedup/cancel")
+def dedup_cancel():
+    dedup_engine.cancel()
+    return {"ok": True}
+
+
+@app.get("/api/dedup/results")
+def dedup_results(
+    root_dir: Optional[str] = Query(default=None),
+    threshold: float = Query(default=0.84),
+):
+    rdir = root_dir or engine.config["root_dir"]
+    if not os.path.isdir(rdir):
+        raise HTTPException(status_code=400, detail=f"目录不存在: {rdir}")
+    _, ignored = engine.get_folder_modes(rdir)
+    return dedup_engine.evaluate_duplicates(rdir, ignored_folders=ignored, sim_threshold=threshold)
 
 
 @app.get("/api/history")

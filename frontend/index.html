@@ -539,17 +539,153 @@
       display: block; margin-top: 6px; font-size: 11.5px; color: var(--text-dim);
     }
 
-    .toast-wrap { position: fixed; top: 74px; right: 22px; z-index: 100; display: flex; flex-direction: column; gap: 8px; }
+    .toast-wrap { position: fixed; top: 74px; right: 22px; z-index: 120; display: flex; flex-direction: column; gap: 8px; }
     .toast {
       background: #1e293b; border: 1px solid var(--border-strong); color: var(--text);
       padding: 10px 16px; border-radius: 10px; font-size: 13px; box-shadow: var(--shadow);
-      animation: fadeIn 0.2s ease; max-width: 380px;
+      animation: fadeIn 0.2s ease; max-width: 420px;
     }
     .toast.ok { border-color: var(--green); }
     .toast.err { border-color: var(--red); color: #fecaca; }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
     .view-panel { display: none; }
     .view-panel.active { display: block; }
+
+    /* v1.5.0 Additions: Lead Actor Switcher, Audit Panel, Visual Browser, Dedup 8-Frame Strip, Player & Settings */
+    .actor-strip {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      margin-top: 8px; padding: 6px 8px; border-radius: 10px;
+      background: rgba(15, 23, 42, 0.72); border: 1px solid var(--border);
+    }
+    .actor-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 3px 8px 3px 4px; border-radius: 8px; cursor: pointer;
+      background: var(--bg-elev); border: 1px solid var(--border-strong);
+      font-size: 11.5px; color: var(--text-dim); transition: all 0.14s;
+    }
+    .actor-chip:hover { border-color: var(--accent); color: var(--text); }
+    .actor-chip.lead {
+      background: rgba(56, 189, 248, 0.14); border-color: var(--accent); color: #e0f2fe;
+    }
+    .actor-chip img { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; }
+
+    .ws-search-bar {
+      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+      margin-top: 12px; padding: 10px 12px; background: var(--card);
+      border: 1px solid var(--border); border-radius: 12px;
+    }
+    .pager-bar {
+      display: flex; justify-content: center; align-items: center; gap: 10px;
+      margin: 18px 0 36px; flex-wrap: wrap; font-size: 13px; color: var(--text-dim);
+    }
+
+    .lib-batch-bar {
+      display: none; margin-top: 12px; padding: 10px 14px; border-radius: 12px;
+      background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.45);
+      align-items: center; gap: 8px; flex-wrap: wrap;
+    }
+    .lib-batch-bar.visible { display: flex; }
+    .lib-card.lib-selected { border-color: var(--accent); background: rgba(56, 189, 248, 0.08); }
+
+    .audit-panel {
+      display: none; margin-top: 14px; padding: 16px; border-radius: var(--radius);
+      background: rgba(245, 158, 11, 0.07); border: 1px solid rgba(245, 158, 11, 0.4);
+    }
+    .audit-panel.visible { display: block; }
+    .audit-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; max-height: 520px; overflow-y: auto; }
+    .audit-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--border-strong);
+    }
+
+    /* Visual Library Browser */
+    .browser-layout {
+      display: grid; grid-template-columns: 310px 1fr; gap: 16px; margin-top: 14px; align-items: start;
+    }
+    @media (max-width: 960px) { .browser-layout { grid-template-columns: 1fr; } }
+    .browser-sidebar {
+      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 12px; max-height: calc(100vh - 180px); overflow-y: auto; position: sticky; top: 82px;
+    }
+    .browser-actor-item {
+      display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px;
+      cursor: pointer; border: 1px solid transparent; transition: all 0.14s; margin-bottom: 4px;
+    }
+    .browser-actor-item:hover { background: var(--bg-elev); border-color: var(--border-strong); }
+    .browser-actor-item.active { background: rgba(56, 189, 248, 0.14); border-color: var(--accent); }
+    .browser-actor-item img { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; flex-shrink: 0; }
+    .browser-main { min-width: 0; }
+    .browser-wall {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 12px;
+    }
+    .wall-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      overflow: hidden; cursor: pointer; transition: all 0.15s;
+    }
+    .wall-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+    .wall-card img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; display: block; background: var(--bg-elev); }
+    .wall-card-body { padding: 9px 10px; }
+    .browser-vid-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; margin-top: 12px;
+    }
+    .bvid-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      overflow: hidden; display: flex; flex-direction: column; transition: border-color 0.14s;
+    }
+    .bvid-card.selected { border-color: var(--accent); background: rgba(56, 189, 248, 0.08); }
+    .bvid-thumb-wrap {
+      position: relative; aspect-ratio: 16 / 9; background: #070b12; cursor: pointer; overflow: hidden;
+    }
+    .bvid-thumb-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .bvid-play-overlay {
+      position: absolute; inset: 0; display: grid; place-items: center;
+      background: rgba(0, 0, 0, 0.25); opacity: 0; transition: opacity 0.15s; font-size: 32px;
+    }
+    .bvid-thumb-wrap:hover .bvid-play-overlay { opacity: 1; }
+    .bvid-dur {
+      position: absolute; right: 6px; bottom: 6px; background: rgba(0, 0, 0, 0.8);
+      color: #f8fafc; font-size: 11px; padding: 2px 6px; border-radius: 5px; font-variant-numeric: tabular-nums;
+    }
+    .bvid-chk {
+      position: absolute; left: 8px; top: 8px; z-index: 3; width: 18px; height: 18px; cursor: pointer;
+    }
+    .bvid-body { padding: 10px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+    .bvid-name { font-size: 12.5px; font-weight: 600; word-break: break-word; line-height: 1.35; }
+
+    /* Video Deduplication (8-Frame Contact Sheet) */
+    .dup-group {
+      background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius);
+      padding: 14px 16px; margin-bottom: 14px;
+    }
+    .dup-item {
+      background: var(--bg-elev); border: 1px solid var(--border); border-radius: 11px;
+      padding: 12px; margin-top: 10px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .dup-item.keep { border-color: rgba(34, 197, 94, 0.55); background: rgba(34, 197, 94, 0.06); }
+    .dup-strip-img {
+      width: 100%; max-width: 960px; border-radius: 8px; border: 1px solid var(--border-strong);
+      cursor: zoom-in; display: block; background: #070b12;
+    }
+
+    /* Built-in Video Player & Settings Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(5, 9, 16, 0.86);
+      backdrop-filter: blur(8px); display: none; place-items: center; z-index: 105; padding: 20px;
+    }
+    .modal-backdrop.open { display: grid; }
+    .player-card {
+      background: var(--card); border: 1px solid var(--border-strong); border-radius: 16px;
+      padding: 16px 18px; width: min(1040px, 96vw); max-height: 94vh;
+      display: flex; flex-direction: column; gap: 10px; box-shadow: 0 28px 70px rgba(0, 0, 0, 0.7);
+    }
+    .player-video {
+      width: 100%; max-height: 68vh; border-radius: 10px; background: #000; outline: none;
+    }
+    .settings-card {
+      background: var(--card); border: 1px solid var(--border-strong); border-radius: 16px;
+      padding: 20px 22px; width: min(520px, 94vw); display: flex; flex-direction: column; gap: 14px;
+    }
+    .float-bar { flex-wrap: wrap; max-width: 94vw; justify-content: center; }
   </style>
 </head>
 <body>
@@ -570,18 +706,25 @@
 
       <nav class="tabs">
         <button class="tab-btn active" data-tab="workspace">
-          待分类工作台 <span class="badge-num" id="tabBadgeWorkspace">0</span>
+          工作台 <span class="badge-num" id="tabBadgeWorkspace">0</span>
+        </button>
+        <button class="tab-btn" data-tab="browser">
+          🎬 片库浏览 <span class="badge-num" id="tabBadgeBrowser">0</span>
         </button>
         <button class="tab-btn" data-tab="library">
           演员特征库 <span class="badge-num" id="tabBadgeLibrary">0</span>
         </button>
+        <button class="tab-btn" data-tab="dedup">
+          🪞 视频查重 <span class="badge-num" id="tabBadgeDedup">0</span>
+        </button>
         <button class="tab-btn" data-tab="download">
-          链接下载归类 <span class="badge-num" id="tabBadgeDownload">0</span>
+          下载 <span class="badge-num" id="tabBadgeDownload">0</span>
         </button>
         <button class="tab-btn" data-tab="history">
-          移动历史 / 撤销 <span class="badge-num" id="tabBadgeHistory">0</span>
+          历史 <span class="badge-num" id="tabBadgeHistory">0</span>
         </button>
-        <button class="btn btn-sm btn-ghost" id="btnShutdown" title="安全停止本地后台服务" style="margin-left:6px;border-color:rgba(239,68,68,0.35);color:#fca5a5;">⏻ 退出</button>
+        <button class="btn btn-sm btn-ghost" id="btnOpenSettings" title="调整人脸识别精准度阈值">⚙ 设置</button>
+        <button class="btn btn-sm btn-ghost" id="btnShutdown" title="安全停止本地后台服务" style="border-color:rgba(239,68,68,0.35);color:#fca5a5;">⏻ 退出</button>
       </nav>
     </div>
   </header>
@@ -591,7 +734,8 @@
     <section class="control-bar">
       <div class="path-group">
         <span>影片根目录</span>
-        <input id="rootDirInput" class="path-input" list="recentDirsDatalist" placeholder="点击「浏览」选择目录或直接粘贴路径..." value="" />
+        <input id="rootDirInput" class="path-input" list="recentDirsDatalist" placeholder="选择顶层片库根目录（自动支持 1–6 级子目录）..." value="" />
+        <button class="btn btn-sm" id="btnParentDir" title="返回上一级目录（防止误切进子目录后看不到根目录分类）">⬆ 上一级</button>
         <button class="btn btn-sm" id="btnPickDir" title="打开系统文件夹选择框">📂 浏览</button>
         <button class="btn btn-sm" id="btnLoadDir">加载</button>
         <button class="btn btn-sm btn-ghost" id="btnRevealRoot">打开目录</button>
@@ -678,11 +822,25 @@
     <section id="panel-workspace" class="view-panel active">
       <div class="filter-row">
         <div class="pills" id="filterPills"></div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
           <button class="btn btn-sm" id="btnToggleClusterMode">聚类视图：仅未匹配</button>
-          <button class="btn btn-sm" id="btnSelectHigh">✓ 全选高置信度</button>
-          <button class="btn btn-sm btn-ghost" id="btnClearSelect">取消全选</button>
+          <button class="btn btn-sm" id="btnSelectHigh">✓ 全选高置信</button>
+          <button class="btn btn-sm" id="btnSelectFiltered">✓ 全选当前筛选</button>
+          <button class="btn btn-sm btn-ghost" id="btnInvertSelect">⇄ 反选本页</button>
+          <button class="btn btn-sm btn-ghost" id="btnClearSelect">清空</button>
         </div>
+      </div>
+
+      <div class="ws-search-bar">
+        <input id="wsSearchInput" class="search-input" style="flex:1;min-width:200px;" placeholder="🔍 搜索待分类影片名或路径（支持 Shift+点击复选框区间连选）..." />
+        <select id="wsBucketFilter" class="role-select" style="height:34px;max-width:260px;">
+          <option value="__all__">全部来源目录</option>
+        </select>
+        <select id="wsPageSize" class="role-select" style="height:34px;">
+          <option value="50" selected>每页 50 部</option>
+          <option value="100">每页 100 部</option>
+          <option value="200">每页 200 部</option>
+        </select>
       </div>
 
       <!-- Cluster Groups -->
@@ -699,6 +857,27 @@
       <!-- Video Cards -->
       <div class="section-title" id="videoListTitle">待分类影片列表</div>
       <div class="video-list" id="videoList"></div>
+      <div class="pager-bar" id="wsPager"></div>
+    </section>
+
+    <!-- TAB 1.5: VISUAL LIBRARY BROWSER (FILE MANAGER + BUILT-IN PLAYER) -->
+    <section id="panel-browser" class="view-panel">
+      <div class="ws-search-bar" style="margin-top:14px;">
+        <input id="browserActorSearch" class="search-input" style="width:240px;" placeholder="🔍 搜演员名或分类..." />
+        <select id="browserCatSelect" class="role-select" style="height:34px;max-width:220px;">
+          <option value="__all__">全部分类层级</option>
+        </select>
+        <select id="browserSortSelect" class="role-select" style="height:34px;">
+          <option value="videos_desc">按影片数最多</option>
+          <option value="name_asc">按名称 A-Z</option>
+        </select>
+        <span id="browserSummary" style="font-size:12.5px;color:var(--text-dim);margin-left:auto;"></span>
+      </div>
+
+      <div class="browser-layout">
+        <aside class="browser-sidebar" id="browserActorList"></aside>
+        <div class="browser-main" id="browserMain"></div>
+      </div>
     </section>
 
     <!-- TAB 2: LIBRARY (+ BATCH PRESET AVATAR BANK + SINGLE PHOTO CREATOR) -->
@@ -762,10 +941,43 @@
           <span id="libStatsText" style="font-size:12.5px;color:var(--text-dim);"></span>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;" id="libActionBtns">
-          <button class="btn btn-sm btn-success" id="btnFindSimilarLib">🔍 库内查相似 / 合并目录</button>
-          <button class="btn btn-sm btn-primary" id="btnIndexMissingRefs">⚡ 补全未建库演员特征</button>
+          <button class="btn btn-sm" id="btnAuditLibrary" title="扫描已分类文件夹内的每部视频，揪出疑似放错演员目录的影片">🔎 全库二次复核纠错</button>
+          <button class="btn btn-sm btn-success" id="btnFindSimilarLib">🔍 库内查相似 / 合并</button>
+          <button class="btn btn-sm btn-primary" id="btnIndexMissingRefs">⚡ 补全未建库特征</button>
+          <button class="btn btn-sm btn-ghost" id="btnLibSelectAll">✓ 全选当前</button>
           <button class="btn btn-sm btn-danger" id="btnClearPresets" style="display:none;">🗑 清空图鉴库</button>
         </div>
+      </div>
+
+      <!-- Library Batch Operations Bar -->
+      <div class="lib-batch-bar" id="libBatchBar">
+        <span style="font-size:13px;font-weight:700;">已选 <strong id="libSelCount" style="color:var(--accent);">0</strong> 个目录</span>
+        <input id="libBatchCatInput" class="folder-input" style="width:170px;" placeholder="目标分类前缀（留空移回一级）" />
+        <button class="btn btn-sm btn-primary" id="btnLibBatchMoveCat">📁 批量归入分类</button>
+        <button class="btn btn-sm" id="btnLibBatchInbox">📥 批量转待整理</button>
+        <button class="btn btn-sm btn-ghost" id="btnLibBatchIgnore">🚫 批量忽略</button>
+        <select id="libBatchRoleSel" class="role-select" style="height:30px;">
+          <option value="female">设为女演员</option>
+          <option value="dual">设为双女主</option>
+          <option value="male">设为男演员</option>
+        </select>
+        <button class="btn btn-sm btn-ghost" id="btnLibBatchRole">应用角色</button>
+        <button class="btn btn-sm btn-ghost" id="btnLibClearSel" style="margin-left:auto;">取消选择</button>
+      </div>
+
+      <!-- Secondary Library Audit Results Panel -->
+      <div class="audit-panel" id="auditPanel">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:700;font-size:14px;color:#fde68a;" id="auditPanelTitle">🔎 已分类目录二次复核结果</div>
+            <div style="font-size:12px;color:var(--text-dim);margin-top:2px;" id="auditPanelSub">对比每部已归类视频与本目录及全库其他演员的相似度，揪出疑似放错的视频</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-sm btn-success" id="btnAuditFixAll" style="display:none;">📦 一键纠错移动全部建议项</button>
+            <button class="btn btn-sm btn-ghost" onclick="$('auditPanel').classList.remove('visible')">收起</button>
+          </div>
+        </div>
+        <div class="audit-list" id="auditList"></div>
       </div>
 
       <!-- Suspected Mixed Folder Warning Banner -->
@@ -864,6 +1076,41 @@
       <div class="dl-task-list" id="dlTaskList"></div>
     </section>
 
+    <!-- TAB 3.5: VIDEO DEDUPLICATION (8-FRAME VISUAL FINGERPRINT, ANNOTATION ONLY) -->
+    <section id="panel-dedup" class="view-panel">
+      <div class="dl-panel" style="margin-top:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          <div>
+            <div style="font-size:15px;font-weight:700;">🪞 全库视频内容查重（8 帧视觉指纹 · 仅标注对比，不自动删移）</div>
+            <p style="font-size:12.5px;color:var(--text-dim);margin-top:3px;">
+              先用文件快哈希秒抓完全一致副本，再抽取全片 <b>8 帧画面</b> 生成视觉指纹（抗改名、抗压制改码率、抗片头裁剪）。每组并排展示 <b>8 帧带时间戳对比图条</b> 与清晰度/码率信息，由你人工核查后决定是否播放、定位或移入系统回收站。
+            </p>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <label style="font-size:12px;color:var(--text-dim);">
+              视觉阈值 <strong id="dedupThLabel" style="color:var(--accent);">84%</strong>
+              <input type="range" id="dedupThRange" min="76" max="95" value="84" style="vertical-align:middle;width:96px;margin-left:4px;" />
+            </label>
+            <button class="btn btn-primary" id="btnStartDedup">🔎 扫描全库视频指纹</button>
+            <button class="btn btn-sm" id="btnPauseDedup" style="display:none;">⏸ 暂停</button>
+            <button class="btn btn-sm btn-danger" id="btnCancelDedup" style="display:none;">⏹ 停止</button>
+          </div>
+        </div>
+
+        <div id="dedupProgressWrap" style="display:none;">
+          <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:6px;">
+            <span id="dedupProgressMsg">准备中...</span>
+            <span id="dedupProgressCount" style="color:var(--text-dim);"></span>
+          </div>
+          <div class="progress-track"><div class="progress-fill" id="dedupProgressFill"></div></div>
+        </div>
+
+        <div id="dedupStatsBar" style="font-size:12.5px;color:var(--text-dim);"></div>
+      </div>
+
+      <div id="dedupGroupsWrap" style="margin-top:14px;"></div>
+    </section>
+
     <!-- TAB 4: HISTORY -->
     <section id="panel-history" class="view-panel">
       <div class="section-title">文件移动记录（支持一键无损撤回原位置）</div>
@@ -872,9 +1119,80 @@
   </main>
 
   <div class="float-bar hidden" id="floatBar">
-    <span style="font-size:13px;font-weight:600;">已选 <strong id="selectedCount" style="color:var(--accent);">0</strong> 部影片</span>
+    <span style="font-size:13px;font-weight:600;">已选 <strong id="selectedCount" style="color:var(--accent);">0</strong> 部</span>
+    <input id="floatUnifiedTarget" class="folder-input" list="performerDatalist" style="width:190px;" placeholder="统一移入目录（可选）..." />
+    <button class="btn btn-sm btn-primary" id="btnBatchMoveUnified" title="将所有已勾选影片统一移入左侧填写的目标目录">📦 统一移入该目录</button>
+    <button class="btn btn-sm btn-success" id="btnBatchMove" title="按每张卡片各自的推荐/填写目标批量移动">📦 按各自推荐移动</button>
+    <button class="btn btn-sm btn-danger" id="btnBatchTrash" title="将已勾选影片移入系统回收站（可找回）">🗑 回收站</button>
     <button class="btn btn-sm btn-ghost" id="btnFloatClear">清空</button>
-    <button class="btn btn-success" id="btnBatchMove">📦 一键归类移动所选影片</button>
+  </div>
+
+  <!-- Built-in HTML5 Video Player Modal -->
+  <div class="modal-backdrop" id="playerModal" onclick="if(event.target===this) closePlayer()">
+    <div class="player-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:14.5px;font-weight:700;word-break:break-word;" id="playerTitle">视频播放</div>
+          <div style="font-size:11.5px;color:var(--text-dim);margin-top:2px;word-break:break-all;" id="playerSub"></div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <span style="font-size:12px;color:var(--text-dim);">倍速:</span>
+          <button class="btn btn-sm btn-ghost" onclick="setPlayerSpeed(1)">1x</button>
+          <button class="btn btn-sm btn-ghost" onclick="setPlayerSpeed(1.5)">1.5x</button>
+          <button class="btn btn-sm btn-ghost" onclick="setPlayerSpeed(2)">2x</button>
+          <button class="btn btn-sm btn-ghost" onclick="setPlayerSpeed(3)">3x</button>
+          <button class="btn btn-sm" id="btnPlayerSysOpen">🎬 系统播放器打开</button>
+          <button class="btn btn-sm btn-ghost" id="btnPlayerReveal">📂 定位</button>
+          <button class="btn btn-sm btn-danger" onclick="closePlayer()">关闭 (ESC)</button>
+        </div>
+      </div>
+      <video id="playerVideo" class="player-video" controls playsinline preload="metadata"></video>
+      <div id="playerCodecHint" style="display:none;font-size:12.5px;color:#fde68a;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);padding:8px 12px;border-radius:8px;">
+        ⚠ 当前视频编码/容器（如 MKV/AVI/AC3）浏览器可能无法原生解码，请点击右上角 <b>「🎬 系统播放器打开」</b> 流畅播放。
+      </div>
+    </div>
+  </div>
+
+  <!-- Recognition Threshold Settings Modal -->
+  <div class="modal-backdrop" id="settingsModal" onclick="if(event.target===this) closeSettings()">
+    <div class="settings-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div style="font-size:15px;font-weight:700;">⚙ 人脸识别精准度设置</div>
+        <button class="btn btn-sm btn-ghost" onclick="closeSettings()">关闭</button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-sm" onclick="applyThresholdPreset(0.57, 0.44, 0.48)">🛡 严格防误认 (57% / 44%)</button>
+        <button class="btn btn-sm btn-primary" onclick="applyThresholdPreset(0.52, 0.40, 0.45)">⚖ 平衡推荐 (52% / 40%)</button>
+        <button class="btn btn-sm" onclick="applyThresholdPreset(0.47, 0.36, 0.42)">🧲 高召回 (47% / 36%)</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;font-size:13px;">
+        <label>
+          高置信自动命中阈值：<strong id="setHighVal" style="color:var(--green);">52%</strong>
+          <input type="range" id="setHighRange" min="40" max="70" value="52" style="width:100%;" oninput="$('setHighVal').textContent=this.value+'%'" />
+        </label>
+        <label>
+          疑似待复核阈值：<strong id="setMedVal" style="color:var(--amber);">40%</strong>
+          <input type="range" id="setMedRange" min="28" max="55" value="40" style="width:100%;" oninput="$('setMedVal').textContent=this.value+'%'" />
+        </label>
+        <label>
+          同人聚类阈值：<strong id="setClVal" style="color:#c084fc;">45%</strong>
+          <input type="range" id="setClRange" min="32" max="65" value="45" style="width:100%;" oninput="$('setClVal').textContent=this.value+'%'" />
+        </label>
+      </div>
+      <div style="font-size:12px;color:var(--text-dim);">保存后立即按新阈值重新计算匹配结果，<b>无需重新抽帧跑模型</b>。</div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button class="btn btn-ghost" onclick="closeSettings()">取消</button>
+        <button class="btn btn-primary" id="btnSaveSettings">保存并立即重算</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Zoom Lightbox for 8-Frame Dedup Strip -->
+  <div class="modal-backdrop" id="zoomModal" onclick="this.classList.remove('open')">
+    <div style="max-width:96vw;max-height:94vh;text-align:center;">
+      <div id="zoomTitle" style="font-size:13.5px;font-weight:700;margin-bottom:8px;color:#f8fafc;"></div>
+      <img id="zoomImg" src="" style="max-width:94vw;max-height:84vh;border-radius:10px;border:1px solid var(--border-strong);" />
+    </div>
   </div>
 
   <datalist id="performerDatalist"></datalist>
@@ -907,15 +1225,34 @@
       ignoredFolders: [],
       libCategoryFilter: "__all__",
       libView: "local", // local | presets | special
+      libSelected: new Set(),
+      libLastIdx: -1,
+      auditData: null,
+      auditTargetFolder: null,
       presetsData: [],
       presetFiles: [],
       historyData: [],
       dlTasks: [],
       filter: "all",
+      wsSearch: "",
+      wsBucket: "__all__",
+      wsPage: 1,
+      wsPageSize: 50,
+      wsLastIdx: -1,
+      wsVisibleList: [],
       clusterMode: "unmatched", // unmatched | all
       selected: new Map(),
       targetInputs: new Map(),
       photoFiles: [],
+      browserSelectedActor: null,
+      browserVideos: [],
+      browserSelected: new Set(),
+      browserLastIdx: -1,
+      dedupData: null,
+      dedupPollTimer: null,
+      dedupThreshold: 0.84,
+      playerCurrentPath: "",
+      thresholds: { high_threshold: 0.52, medium_threshold: 0.40, cluster_threshold: 0.45 },
       pollTimer: null,
       dlPollTimer: null,
       modelPollTimer: null,
@@ -989,22 +1326,96 @@
       $("galleryModal").classList.remove("open");
     }
 
+    // ---------------- Built-in HTML5 Video Player ----------------
+    function openPlayer(path, title = "") {
+      state.playerCurrentPath = path;
+      const vid = $("playerVideo");
+      $("playerTitle").textContent = title || path.split(/[\\/]/).pop() || "视频播放";
+      $("playerSub").textContent = path;
+      $("playerCodecHint").style.display = "none";
+      vid.innerHTML = "";
+      vid.src = `/api/video/stream?path=${encodeURIComponent(path)}`;
+      const track = document.createElement("track");
+      track.kind = "subtitles";
+      track.label = "本地字幕";
+      track.srclang = "zh";
+      track.default = true;
+      track.src = `/api/video/subtitle?path=${encodeURIComponent(path)}`;
+      vid.appendChild(track);
+      vid.onerror = () => {
+        $("playerCodecHint").style.display = "block";
+      };
+      $("playerModal").classList.add("open");
+      vid.play().catch(() => {});
+    }
+
+    function closePlayer() {
+      const vid = $("playerVideo");
+      if (vid) {
+        vid.pause();
+        vid.removeAttribute("src");
+        vid.innerHTML = "";
+        vid.load(); // Release file handle immediately (critical on Windows before move/trash)
+      }
+      state.playerCurrentPath = "";
+      $("playerModal").classList.remove("open");
+    }
+
+    function setPlayerSpeed(rate) {
+      const vid = $("playerVideo");
+      if (vid) {
+        vid.playbackRate = rate;
+        toast(`播放速度：${rate}x`);
+      }
+    }
+
+    function openZoom(imgSrc, title) {
+      $("zoomTitle").textContent = title || "";
+      $("zoomImg").src = imgSrc;
+      $("zoomModal").classList.add("open");
+    }
+
+    // ---------------- Settings Modal ----------------
+    function openSettings() {
+      const h = Math.round((state.thresholds.high_threshold || 0.52) * 100);
+      const m = Math.round((state.thresholds.medium_threshold || 0.40) * 100);
+      const c = Math.round((state.thresholds.cluster_threshold || 0.45) * 100);
+      $("setHighRange").value = h; $("setHighVal").textContent = h + "%";
+      $("setMedRange").value = m; $("setMedVal").textContent = m + "%";
+      $("setClRange").value = c; $("setClVal").textContent = c + "%";
+      $("settingsModal").classList.add("open");
+    }
+    function closeSettings() { $("settingsModal").classList.remove("open"); }
+    function applyThresholdPreset(h, m, c) {
+      $("setHighRange").value = Math.round(h * 100); $("setHighVal").textContent = Math.round(h * 100) + "%";
+      $("setMedRange").value = Math.round(m * 100); $("setMedVal").textContent = Math.round(m * 100) + "%";
+      $("setClRange").value = Math.round(c * 100); $("setClVal").textContent = Math.round(c * 100) + "%";
+    }
+
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeGallery();
+      if (e.key === "Escape") {
+        closeGallery();
+        closePlayer();
+        closeSettings();
+        $("zoomModal").classList.remove("open");
+      }
     });
 
     // ---------------- Tabs ----------------
+    function switchTab(tab) {
+      state.activeTab = tab;
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+      document.querySelectorAll(".view-panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${tab}`));
+      if (tab === "library") { loadLibrary(); loadSimilarFolders(null, true); }
+      if (tab === "browser") { loadLibrary().then(() => renderBrowser()); }
+      if (tab === "dedup") { loadDedupResults(); checkDedupStatus(); }
+      if (tab === "history") loadHistory();
+      if (tab === "download") loadDownloadTasks();
+      updateFloatBar();
+    }
+
     document.querySelectorAll(".tab-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const tab = btn.dataset.tab;
-        state.activeTab = tab;
-        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
-        document.querySelectorAll(".view-panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${tab}`));
-        if (tab === "library") { loadLibrary(); loadSimilarFolders(null, true); }
-        if (tab === "history") loadHistory();
-        if (tab === "download") loadDownloadTasks();
-        updateFloatBar();
-      });
+      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
 
     // ---------------- Init ----------------
@@ -1023,6 +1434,11 @@
           state.rootDir = cfg.root_dir;
           $("rootDirInput").value = cfg.root_dir;
         }
+        state.thresholds = {
+          high_threshold: cfg.high_threshold ?? 0.52,
+          medium_threshold: cfg.medium_threshold ?? 0.40,
+          cluster_threshold: cfg.cluster_threshold ?? 0.45,
+        };
         if (cfg.recent_dirs) {
           $("recentDirsDatalist").innerHTML = cfg.recent_dirs.map((d) => `<option value="${esc(d)}"></option>`).join("");
         }
@@ -1181,10 +1597,17 @@
         state.ignoredFolders = data.ignored_folders || [];
         state.presetsData = pdata.presets || [];
         $("tabBadgeLibrary").textContent = state.libraryData.length + (state.presetsData.length ? `+${state.presetsData.length}` : "");
+        $("tabBadgeBrowser").textContent = state.libraryData.length;
         $("localLibCount").textContent = state.libraryData.length;
         $("presetLibCount").textContent = state.presetsData.length;
         $("specialLibCount").textContent = state.inboxFolders.length + state.ignoredFolders.length;
+        // Prune stale library selections
+        const validLib = new Set(state.libraryData.map((x) => x.folder));
+        for (const f of Array.from(state.libSelected)) {
+          if (!validLib.has(f)) state.libSelected.delete(f);
+        }
         renderLibrary();
+        if (state.activeTab === "browser") renderBrowser();
       } catch (e) {
         toast(e.message, "err");
       }
@@ -1280,22 +1703,47 @@
         $("clusterSection").style.display = "none";
       }
 
-      const filtered = data.items.filter((it) => state.filter === "all" || it.confidence === state.filter);
+      // Update source bucket dropdown
+      const buckets = Array.from(new Set((data.items || []).map((x) => x.bucket))).sort();
+      const bucketSel = $("wsBucketFilter");
+      if (bucketSel) {
+        const curB = state.wsBucket;
+        bucketSel.innerHTML = `<option value="__all__">全部来源目录 (${data.items.length})</option>` +
+          buckets.map((b) => `<option value="${esc(b)}" ${curB === b ? "selected" : ""}>📂 ${esc(b)} (${data.items.filter((x) => x.bucket === b).length})</option>`).join("");
+        if (curB !== "__all__" && !buckets.includes(curB)) state.wsBucket = "__all__";
+      }
+
+      const kw = (state.wsSearch || "").trim().toLowerCase();
+      const filtered = data.items.filter((it) => {
+        if (state.filter !== "all" && it.confidence !== state.filter) return false;
+        if (state.wsBucket !== "__all__" && it.bucket !== state.wsBucket) return false;
+        if (kw && !it.filename.toLowerCase().includes(kw) && !it.rel_path.toLowerCase().includes(kw)) return false;
+        return true;
+      });
+      state.wsVisibleList = filtered;
+
+      const totalPages = Math.max(1, Math.ceil(filtered.length / state.wsPageSize));
+      if (state.wsPage > totalPages) state.wsPage = totalPages;
+      const startIdx = (state.wsPage - 1) * state.wsPageSize;
+      const pageItems = filtered.slice(startIdx, startIdx + state.wsPageSize);
+
       const presetHint = s.presets_count ? ` · 预设图鉴库 ${s.presets_count} 人` : "";
-      $("videoListTitle").textContent = `待分类影片（显示 ${filtered.length} / 共 ${s.total} 部 · 片库特征已建 ${s.indexed_refs_count}/${s.performer_dirs_count}${presetHint}）`;
+      $("videoListTitle").textContent = `待分类影片（筛选 ${filtered.length} / 共 ${s.total} 部 · 第 ${state.wsPage}/${totalPages} 页 · 片库特征已建 ${s.indexed_refs_count}/${s.performer_dirs_count}${presetHint}）`;
 
       if (filtered.length === 0) {
         $("videoList").innerHTML = `
           <div class="empty-state">
             <h3>${s.total === 0 ? "当前范围没有待分类影片" : "该筛选条件下没有影片"}</h3>
-            <p>${s.total === 0 ? "可前往「链接下载归类」直接下载带演员名的影片，或把新片放入根目录后点击「增量人脸识别」。" : "切换其他筛选标签查看。"}</p>
+            <p>${s.total === 0 ? "可前往「演员特征库」将杂片文件夹转为「待整理目录」，或把新片放入根目录后点击「增量人脸识别」。" : "切换其他筛选标签或清空搜索词查看。"}</p>
           </div>`;
+        $("wsPager").innerHTML = "";
         updateFloatBar();
         return;
       }
 
-      $("videoList").innerHTML = filtered
-        .map((it) => {
+      $("videoList").innerHTML = pageItems
+        .map((it, pageIdx) => {
+          const globalIdx = startIdx + pageIdx;
           const isSel = state.selected.has(it.id);
           const curTarget = state.targetInputs.get(it.id) || "";
           const avHtml = renderSingleAvatar(
@@ -1313,6 +1761,24 @@
             unscanned: ["tag-unscanned", "待人脸扫描"],
           };
           const [badgeCls, badgeLabel] = confBadgeMap[it.confidence] || ["tag-none", it.confidence];
+
+          // Multi-actor lead selector (when >= 2 distinct faces detected in this video)
+          const actors = it.detected_actors || [];
+          const actorStripHtml = actors.length >= 2
+            ? `<div class="actor-strip">
+                <span style="font-size:11px;color:var(--text-muted);font-weight:600;">片中多演员（按频次 · 点头像切换主演）：</span>
+                ${actors.map((ac) => {
+                  const avImg = ac.avatars?.[0] ? `<img src="/avatars/${encodeURIComponent(ac.avatars[0])}" />` : "";
+                  const gLabel = ac.gender === "male" ? "男" : "女";
+                  const mName = ac.best_match && ac.best_match.centroid_sim >= 0.40 ? ` · ${ac.best_match.folder.split("/").pop()}` : "";
+                  const leadMark = ac.is_lead ? `<strong style="color:#38bdf8;">★主演</strong>` : "设为主演";
+                  return `<button type="button" class="actor-chip ${ac.is_lead ? "lead" : ""}" onclick="selectLeadActor('${jsStr(it.path)}', '${jsStr(ac.id)}')" title="点击切换该演员为本片主演并重算归类">
+                    ${avImg}
+                    <span>${gLabel} · ${ac.faces}次(${ac.ratio}%)${esc(mName)} · ${leadMark}</span>
+                  </button>`;
+                }).join("")}
+              </div>`
+            : "";
 
           const candHtml = (it.top_candidates || []).length
             ? it.top_candidates
@@ -1349,7 +1815,7 @@
           return `
             <div class="video-card ${isSel ? "selected" : ""}" id="card_${it.id}">
               <div>
-                <input type="checkbox" ${isSel ? "checked" : ""} onchange="toggleSelect('${it.id}', this.checked)" />
+                <input type="checkbox" ${isSel ? "checked" : ""} onclick="toggleSelect('${it.id}', this.checked, ${globalIdx}, event)" />
               </div>
 
               <div>
@@ -1361,9 +1827,11 @@
                   ${faceCountHtml}
                   ${compHtml}
                   ${hintHtml}
-                  <button class="btn btn-sm btn-ghost" style="padding:2px 8px;" onclick="osAction('open', '${jsStr(it.path)}')">▶ 播放</button>
+                  <button class="btn btn-sm btn-ghost" style="padding:2px 8px;" onclick="openPlayer('${jsStr(it.path)}', '${jsStr(it.filename)}')">▶ 播放</button>
+                  <button class="btn btn-sm btn-ghost" style="padding:2px 8px;" onclick="osAction('open', '${jsStr(it.path)}')" title="用系统默认播放器打开">🎬 外部</button>
                   <button class="btn btn-sm btn-ghost" style="padding:2px 8px;" onclick="osAction('reveal', '${jsStr(it.path)}')">📂 ${esc(fmLabel)}</button>
                 </div>
+                ${actorStripHtml}
               </div>
 
               <div class="candidates-col">
@@ -1382,6 +1850,7 @@
                   value="${esc(curTarget)}"
                   placeholder="演员名或 分类/演员名..."
                   oninput="onTargetInput('${it.id}', this.value)"
+                  onkeydown="if(event.key==='Enter') moveSingle('${it.id}')"
                 />
                 <div class="target-actions">
                   <button class="btn btn-sm btn-success" style="flex:1;" onclick="moveSingle('${it.id}')">移动归类</button>
@@ -1391,20 +1860,73 @@
         })
         .join("");
 
+      // Render pagination
+      $("wsPager").innerHTML = totalPages > 1
+        ? `<button class="btn btn-sm" ${state.wsPage <= 1 ? "disabled" : ""} onclick="goWsPage(1)">首页</button>
+           <button class="btn btn-sm" ${state.wsPage <= 1 ? "disabled" : ""} onclick="goWsPage(${state.wsPage - 1})">← 上一页</button>
+           <span>第 <strong>${state.wsPage}</strong> / ${totalPages} 页（共 ${filtered.length} 部）</span>
+           <button class="btn btn-sm" ${state.wsPage >= totalPages ? "disabled" : ""} onclick="goWsPage(${state.wsPage + 1})">下一页 →</button>
+           <button class="btn btn-sm" ${state.wsPage >= totalPages ? "disabled" : ""} onclick="goWsPage(${totalPages})">末页</button>`
+        : "";
+
       updateFloatBar();
     }
 
-    function setFilter(f) { state.filter = f; renderWorkspace(); }
+    function goWsPage(p) {
+      state.wsPage = p;
+      renderWorkspace();
+      window.scrollTo({ top: 180, behavior: "smooth" });
+    }
 
-    function toggleSelect(id, checked) {
+    function setFilter(f) { state.filter = f; state.wsPage = 1; renderWorkspace(); }
+
+    async function selectLeadActor(videoPath, clusterId) {
+      const y = window.scrollY;
+      try {
+        await api("/api/target/select-lead", {
+          method: "POST",
+          body: JSON.stringify({ video_path: videoPath, cluster_id: clusterId }),
+        });
+        // Reset cached target input for this video so new lead's recommendation fills in automatically
+        const item = state.scanData?.items.find((x) => x.path === videoPath);
+        if (item) {
+          state.targetInputs.delete(item.id);
+          state.selected.delete(item.id);
+        }
+        toast("已切换主演并实时重算推荐目录");
+        await loadScan();
+        window.scrollTo(0, y);
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    function toggleSelect(id, checked, globalIdx = -1, ev = null) {
+      const list = state.wsVisibleList || [];
+      if (ev && ev.shiftKey && state.wsLastIdx >= 0 && globalIdx >= 0) {
+        const lo = Math.min(state.wsLastIdx, globalIdx);
+        const hi = Math.max(state.wsLastIdx, globalIdx);
+        for (let k = lo; k <= hi; k++) {
+          const it = list[k];
+          if (!it) continue;
+          if (checked) {
+            const tf = ($("input_" + it.id)?.value || state.targetInputs.get(it.id) || it.recommended_folder || "").trim();
+            state.selected.set(it.id, { src: it.path, target_folder: tf });
+          } else {
+            state.selected.delete(it.id);
+          }
+        }
+        state.wsLastIdx = globalIdx;
+        renderWorkspace();
+        return;
+      }
       const item = state.scanData?.items.find((x) => x.id === id);
       if (!item) return;
       if (checked) {
-        const tf = ($("input_" + id)?.value || state.targetInputs.get(id) || "").trim();
+        const tf = ($("input_" + id)?.value || state.targetInputs.get(id) || item.recommended_folder || "").trim();
         state.selected.set(id, { src: item.path, target_folder: tf });
       } else {
         state.selected.delete(id);
       }
+      if (globalIdx >= 0) state.wsLastIdx = globalIdx;
       $("card_" + id)?.classList.toggle("selected", checked);
       updateFloatBar();
     }
@@ -1457,14 +1979,40 @@
     }
 
     async function doMove(items) {
+      closePlayer(); // Ensure no open video file handle on Windows
+      const y = window.scrollY;
       try {
         const res = await api("/api/move", {
           method: "POST",
-          body: JSON.stringify({ root_dir: state.rootDir, items }),
+          body: JSON.stringify({ root_dir: state.rootDir, items, conflict_policy: "rename" }),
         });
-        toast(`成功移动 ${res.moved_count} 部影片${res.created_dirs?.length ? "（新建目录: " + res.created_dirs.join(", ") + "）" : ""}`);
+        const extra = [];
+        if (res.created_dirs?.length) extra.push("新建目录: " + res.created_dirs.join(", "));
+        if (res.renamed_count) extra.push(`同名自动改名 ${res.renamed_count} 个`);
+        if (res.skipped_count) extra.push(`跳过 ${res.skipped_count} 个`);
+        toast(`成功移动 ${res.moved_count} 部影片${extra.length ? "（" + extra.join(" · ") + "）" : ""}`);
         state.selected.clear();
         await Promise.all([loadScan(), loadLibrary(), loadHistory()]);
+        if (state.activeTab === "browser" && state.browserSelectedActor) {
+          await openBrowserActor(state.browserSelectedActor);
+        }
+        window.scrollTo(0, y);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    async function trashFilesUI(paths, onAfter = null) {
+      if (!paths || !paths.length) return;
+      if (!confirm(`确定将选中的 ${paths.length} 部影片移入系统回收站吗？\n（非永久删除，随时可在系统回收站/废纸篓恢复）`)) return;
+      closePlayer();
+      try {
+        const res = await api("/api/file/trash", {
+          method: "POST",
+          body: JSON.stringify({ root_dir: state.rootDir, paths }),
+        });
+        toast(`已将 ${res.trashed_count} 部影片移入系统回收站`);
+        if (onAfter) await onAfter();
       } catch (e) {
         toast(e.message, "err");
       }
@@ -1632,8 +2180,11 @@
       $("subtabSpecial").classList.toggle("active", state.libView === "special");
       $("btnFindSimilarLib").style.display = state.libView === "local" ? "inline-flex" : "none";
       $("btnIndexMissingRefs").style.display = state.libView === "local" ? "inline-flex" : "none";
+      $("btnAuditLibrary").style.display = state.libView === "local" ? "inline-flex" : "none";
+      $("btnLibSelectAll").style.display = state.libView === "local" ? "inline-flex" : "none";
       $("btnClearPresets").style.display = state.libView === "presets" && state.presetsData.length ? "inline-flex" : "none";
       $("mixedBanner").classList.remove("visible");
+      if (state.libView !== "local") $("libBatchBar").classList.remove("visible");
 
       if (state.libView === "special") {
         $("libCategoryPills").style.display = "none";
@@ -1763,9 +2314,13 @@
         return;
       }
 
+      state._libFiltered = filtered;
+      updateLibBatchBar();
+
       $("libGrid").innerHTML = filtered
-        .map((f) => {
+        .map((f, fIdx) => {
           const avHtml = renderSingleAvatar(f.avatars, f.folder, "avatar-lg", "未建库");
+          const isLibSel = state.libSelected.has(f.folder);
 
           const statusTag = f.indexed
             ? `<span class="tag tag-high">已缓存 · ${f.total_faces} 脸</span>`
@@ -1780,8 +2335,9 @@
             : "";
 
           return `
-            <div class="lib-card ${f.suspected_mixed ? "mixed-warn" : ""}">
+            <div class="lib-card ${f.suspected_mixed ? "mixed-warn" : ""} ${isLibSel ? "lib-selected" : ""}">
               <div class="lib-top">
+                <input type="checkbox" style="width:17px;height:17px;margin-top:4px;flex-shrink:0;cursor:pointer;" ${isLibSel ? "checked" : ""} onclick="toggleLibSelect('${jsStr(f.folder)}', this.checked, ${fIdx}, event)" title="勾选以批量管理（支持 Shift 区间连选）" />
                 <div style="display:flex;gap:6px;flex-shrink:0;">${avHtml}</div>
                 <div style="min-width:0;flex:1;">
                   <div class="lib-name">${catBadge}${esc(f.name || f.folder)}</div>
@@ -1797,10 +2353,12 @@
                   <option value="male" ${f.role === "male" ? "selected" : ""}>男演员/频道</option>
                 </select>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                  <button class="btn btn-sm ${f.suspected_mixed ? "btn-primary" : "btn-ghost"}" onclick="setFolderModeUI('${jsStr(f.folder)}', 'inbox')" title="把此目录标记为待整理杂片，其影片进入工作台按人脸/片名归类">📥 待整理</button>
-                  <button class="btn btn-sm btn-ghost" onclick="setFolderModeUI('${jsStr(f.folder)}', 'ignored')" title="忽略此目录，既不当演员也不移动里面的影片">🚫 忽略</button>
-                  <button class="btn btn-sm btn-ghost" onclick="loadSimilarFolders('${jsStr(f.folder)}', false)" title="用人脸特征比对所有已有演员目录">查相似</button>
-                  <button class="btn btn-sm btn-ghost" onclick="renameFolderUI('${jsStr(f.folder)}')" title="支持改为 分类/演员名 移动到二级分类">改名</button>
+                  <button class="btn btn-sm btn-ghost" onclick="jumpToBrowserActor('${jsStr(f.folder)}')" title="在片库浏览器中看封面和播放影片">🎬 浏览</button>
+                  <button class="btn btn-sm btn-ghost" onclick="startAuditUI('${jsStr(f.folder)}')" title="对该目录下每部影片做二次人脸复核，揪出疑似放错的视频">🔎 复核</button>
+                  <button class="btn btn-sm ${f.suspected_mixed ? "btn-primary" : "btn-ghost"}" onclick="setFolderModeUI('${jsStr(f.folder)}', 'inbox')" title="把此目录标记为待整理杂片，其影片进入工作台">📥 待整理</button>
+                  <button class="btn btn-sm btn-ghost" onclick="setFolderModeUI('${jsStr(f.folder)}', 'ignored')" title="忽略此目录">🚫 忽略</button>
+                  <button class="btn btn-sm btn-ghost" onclick="loadSimilarFolders('${jsStr(f.folder)}', false)">查相似</button>
+                  <button class="btn btn-sm btn-ghost" onclick="renameFolderUI('${jsStr(f.folder)}')" title="支持输入 分类/演员名 调整层级">改名</button>
                   <button class="btn btn-sm btn-ghost" onclick="refreshOneRef('${jsStr(f.folder)}')">刷新</button>
                   <button class="btn btn-sm btn-ghost" onclick="osAction('reveal', '${jsStr(f.path)}')">${esc(fmLabel)}</button>
                 </div>
@@ -1808,6 +2366,431 @@
             </div>`;
         })
         .join("");
+    }
+
+    function toggleLibSelect(folder, checked, idx, ev) {
+      const list = state._libFiltered || [];
+      if (ev && ev.shiftKey && state.libLastIdx >= 0 && idx >= 0) {
+        const lo = Math.min(state.libLastIdx, idx);
+        const hi = Math.max(state.libLastIdx, idx);
+        for (let k = lo; k <= hi; k++) {
+          if (!list[k]) continue;
+          if (checked) state.libSelected.add(list[k].folder);
+          else state.libSelected.delete(list[k].folder);
+        }
+      } else {
+        if (checked) state.libSelected.add(folder);
+        else state.libSelected.delete(folder);
+      }
+      state.libLastIdx = idx;
+      renderLibrary();
+    }
+
+    function updateLibBatchBar() {
+      const n = state.libSelected.size;
+      $("libSelCount").textContent = n;
+      $("libBatchBar").classList.toggle("visible", state.libView === "local" && n > 0);
+    }
+
+    function jumpToBrowserActor(folder) {
+      state.browserSelectedActor = folder;
+      switchTab("browser");
+      openBrowserActor(folder);
+    }
+
+    // ---------------- Secondary Audit (Already-Classified Folders) ----------------
+    async function startAuditUI(targetFolder = null) {
+      state.auditTargetFolder = targetFolder || null;
+      toast(targetFolder ? `正在二次复核「${targetFolder}」目录影片...` : "正在启动全库已分类目录二次复核纠错...");
+      await triggerAnalyze("audit_library", targetFolder);
+    }
+
+    async function loadAuditResults(targetFolder = null) {
+      try {
+        const q = targetFolder
+          ? `/api/audit/results?root_dir=${encodeURIComponent(state.rootDir)}&folder=${encodeURIComponent(targetFolder)}`
+          : `/api/audit/results?root_dir=${encodeURIComponent(state.rootDir)}`;
+        const res = await api(q);
+        state.auditData = res;
+        renderAuditPanel(res);
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    function renderAuditPanel(res) {
+      $("auditPanel").classList.add("visible");
+      const scope = res.target_folder ? `「${res.target_folder}」` : "全库已分类目录";
+      $("auditPanelTitle").textContent = `🔎 ${scope} 二次复核结果：检出 ${res.flagged_count} 部疑似错放影片（已核查 ${res.scanned_videos}/${res.total_videos} 部）`;
+      const fixable = (res.flagged || []).filter((x) => x.suggested_folder);
+      $("btnAuditFixAll").style.display = fixable.length ? "inline-flex" : "none";
+      if (!res.flagged || !res.flagged.length) {
+        $("auditList").innerHTML = `<div style="padding:18px;text-align:center;color:var(--green);font-weight:600;">✅ 非常干净！当前已复核的 ${res.scanned_videos} 部影片均与所在演员目录高度吻合，未发现明显错放。</div>`;
+        return;
+      }
+      const fmLabel = state.platform.file_manager || "目录";
+      $("auditList").innerHTML = res.flagged
+        .map((it) => {
+          const vidAv = renderSingleAvatar(it.video_avatars, it.filename, "avatar-sm", "无图");
+          const sugAv = it.suggested_folder
+            ? renderSingleAvatar(it.suggested_avatars, it.suggested_folder, "avatar-sm", "无图")
+            : "";
+          return `
+            <div class="audit-row">
+              <div style="display:flex;align-items:center;gap:10px;min-width:260px;flex:1;">
+                ${vidAv}
+                <div style="min-width:0;flex:1;">
+                  <div style="font-weight:600;font-size:13px;word-break:break-word;">${esc(it.filename)}</div>
+                  <div style="font-size:12px;color:var(--text-dim);margin-top:3px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                    <span class="tag">当前: ${esc(it.current_folder)} (${Math.round(it.current_sim * 100)}%)</span>
+                    <span style="color:#fde68a;">${esc(it.reason)}</span>
+                  </div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                ${sugAv}
+                <button class="btn btn-sm btn-ghost" onclick="openPlayer('${jsStr(it.path)}', '${jsStr(it.filename)}')">▶ 播放</button>
+                ${it.suggested_folder ? `<button class="btn btn-sm btn-success" onclick="auditMoveOne('${jsStr(it.path)}', '${jsStr(it.suggested_folder)}')">✓ 移至 ${esc(it.suggested_folder)}</button>` : ""}
+                <button class="btn btn-sm" onclick="auditMoveOne('${jsStr(it.path)}', '_未分类-待整理')">📥 退回待整理</button>
+                <button class="btn btn-sm btn-ghost" onclick="osAction('reveal', '${jsStr(it.path)}')">${esc(fmLabel)}</button>
+              </div>
+            </div>`;
+        })
+        .join("");
+      $("auditPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
+    async function auditMoveOne(path, targetFolder) {
+      await doMove([{ src: path, target_folder: targetFolder }]);
+      await loadAuditResults(state.auditTargetFolder);
+    }
+
+    // ---------------- Visual Library Browser (File Manager + Built-in Player) ----------------
+    function renderBrowser() {
+      const actors = state.libraryData || [];
+      const cats = state.libraryCategories || [];
+      const catSel = $("browserCatSelect");
+      const curCat = catSel.value || "__all__";
+      catSel.innerHTML = `<option value="__all__">全部分类层级 (${actors.length})</option>` +
+        `<option value="__root__" ${curCat === "__root__" ? "selected" : ""}>一级目录</option>` +
+        cats.map((c) => `<option value="${esc(c)}" ${curCat === c ? "selected" : ""}>📁 ${esc(c)}</option>`).join("");
+
+      const kw = ($("browserActorSearch").value || "").trim().toLowerCase();
+      const sortBy = $("browserSortSelect").value || "videos_desc";
+      let list = actors.filter((a) => {
+        if (curCat === "__root__" && a.category) return false;
+        if (curCat !== "__all__" && curCat !== "__root__" && a.category !== curCat) return false;
+        if (kw && !a.folder.toLowerCase().includes(kw)) return false;
+        return true;
+      });
+      if (sortBy === "videos_desc") list.sort((a, b) => b.video_count - a.video_count || a.folder.localeCompare(b.folder));
+      else list.sort((a, b) => a.folder.localeCompare(b.folder));
+
+      const totalVids = list.reduce((acc, x) => acc + (x.video_count || 0), 0);
+      $("browserSummary").textContent = `显示 ${list.length} 位演员 · 共 ${totalVids} 部已分类影片`;
+
+      $("browserActorList").innerHTML = list.length
+        ? `<div style="font-size:12px;font-weight:700;color:var(--text-dim);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;">
+            <span>演员列表 (${list.length})</span>
+            ${state.browserSelectedActor ? `<button class="btn btn-sm btn-ghost" style="padding:2px 7px;" onclick="state.browserSelectedActor=null;renderBrowser()">照片墙</button>` : ""}
+           </div>` +
+          list.map((a) => {
+            const img = a.avatars?.[0]
+              ? `<img src="/avatars/${encodeURIComponent(a.avatars[0])}" />`
+              : `<div class="avatar avatar-sm avatar-placeholder" style="width:46px;height:46px;">无图</div>`;
+            const active = state.browserSelectedActor === a.folder ? "active" : "";
+            return `
+              <div class="browser-actor-item ${active}" onclick="openBrowserActor('${jsStr(a.folder)}')">
+                ${img}
+                <div style="min-width:0;flex:1;">
+                  <div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(a.name || a.folder)}</div>
+                  <div style="font-size:11.5px;color:var(--text-dim);">${a.category ? esc(a.category) + " · " : ""}${a.video_count} 部影片</div>
+                </div>
+              </div>`;
+          }).join("")
+        : `<div style="text-align:center;color:var(--text-muted);padding:24px;font-size:12.5px;">暂无已分类演员目录</div>`;
+
+      if (!state.browserSelectedActor) {
+        if (!list.length) {
+          $("browserMain").innerHTML = `<div class="empty-state"><h3>还没有已分类的演员目录</h3><p>在「工作台」归类影片或上传参考照后，这里会变成带高清演员头像的可视化片库浏览器。</p></div>`;
+          return;
+        }
+        $("browserMain").innerHTML = `
+          <div class="section-title" style="margin-top:0;">演员照片墙（点击任意演员查看她的全部影片封面与站内播放）</div>
+          <div class="browser-wall">
+            ${list.map((a) => {
+              const av = a.avatars?.[0]
+                ? `<img src="/avatars/${encodeURIComponent(a.avatars[0])}" />`
+                : `<div style="width:100%;aspect-ratio:1/1;display:grid;place-items:center;background:var(--bg-elev);color:var(--text-muted);font-size:12px;">暂无头像</div>`;
+              return `
+                <div class="wall-card" onclick="openBrowserActor('${jsStr(a.folder)}')">
+                  ${av}
+                  <div class="wall-card-body">
+                    <div style="font-weight:700;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(a.folder)}">${esc(a.name || a.folder)}</div>
+                    <div style="font-size:11.5px;color:var(--text-dim);margin-top:2px;">${a.category ? `<span class="cat-tag">${esc(a.category)}</span>` : ""}${a.video_count} 部影片</div>
+                  </div>
+                </div>`;
+            }).join("")}
+          </div>`;
+      } else {
+        renderBrowserVideos();
+      }
+    }
+
+    async function openBrowserActor(folder) {
+      state.browserSelectedActor = folder;
+      state.browserSelected.clear();
+      state.browserLastIdx = -1;
+      renderBrowser();
+      $("browserMain").innerHTML = `<div class="empty-state"><h3>⏳ 正在加载「${esc(folder)}」影片封面与信息...</h3><p>首次打开会自动生成视频封面并永久缓存，下次打开秒开。</p></div>`;
+      try {
+        const res = await api(`/api/browser/folder?root_dir=${encodeURIComponent(state.rootDir)}&folder=${encodeURIComponent(folder)}`);
+        state.browserVideos = res.videos || [];
+        renderBrowserVideos();
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    function renderBrowserVideos() {
+      const folder = state.browserSelectedActor;
+      if (!folder) return;
+      const actor = (state.libraryData || []).find((a) => a.folder === folder);
+      const vids = state.browserVideos || [];
+      const fmLabel = state.platform.file_manager || "目录";
+      const avHtml = renderSingleAvatar(actor?.avatars || [], folder, "avatar-lg", "无图");
+      const selCount = state.browserSelected.size;
+
+      const batchHtml = selCount > 0
+        ? `<div class="lib-batch-bar visible" style="margin-top:10px;">
+            <span style="font-size:13px;font-weight:700;">已选 <strong style="color:var(--accent);">${selCount}</strong> 部影片</span>
+            <input id="browserBatchTarget" class="folder-input" list="performerDatalist" style="width:190px;" placeholder="移至另一演员目录..." />
+            <button class="btn btn-sm btn-primary" onclick="browserBatchMove()">📦 批量移动</button>
+            <button class="btn btn-sm" onclick="browserBatchMove('_未分类-待整理')">📥 退回待整理</button>
+            <button class="btn btn-sm btn-danger" onclick="browserBatchTrash()">🗑 移入回收站</button>
+            <button class="btn btn-sm btn-ghost" style="margin-left:auto;" onclick="state.browserSelected.clear();renderBrowserVideos()">取消选择</button>
+           </div>`
+        : "";
+
+      const gridHtml = vids.length
+        ? `<div class="browser-vid-grid">
+            ${vids.map((v, idx) => {
+              const isSel = state.browserSelected.has(v.path);
+              const thumb = v.cover_thumb
+                ? `<img src="/thumbs/${encodeURIComponent(v.cover_thumb)}" loading="lazy" />`
+                : `<div style="width:100%;height:100%;display:grid;place-items:center;color:var(--text-muted);font-size:12px;">无封面</div>`;
+              return `
+                <div class="bvid-card ${isSel ? "selected" : ""}">
+                  <div class="bvid-thumb-wrap" onclick="openPlayer('${jsStr(v.path)}', '${jsStr(v.filename)}')">
+                    <input type="checkbox" class="bvid-chk" ${isSel ? "checked" : ""} onclick="event.stopPropagation();toggleBrowserSelect('${jsStr(v.path)}', this.checked, ${idx}, event)" />
+                    ${thumb}
+                    <div class="bvid-play-overlay">▶</div>
+                    ${v.duration_text && v.duration > 0 ? `<span class="bvid-dur">${esc(v.duration_text)}</span>` : ""}
+                  </div>
+                  <div class="bvid-body">
+                    <div class="bvid-name" title="${esc(v.filename)}">${esc(v.filename)}</div>
+                    <div style="font-size:11.5px;color:var(--text-dim);display:flex;gap:8px;flex-wrap:wrap;">
+                      ${v.resolution ? `<span class="tag">${esc(v.resolution)}</span>` : ""}
+                      <span>${v.size_mb} MB</span>
+                      ${v.bitrate_kbps ? `<span>${v.bitrate_kbps} kbps</span>` : ""}
+                    </div>
+                    <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:auto;padding-top:4px;">
+                      <button class="btn btn-sm btn-primary" style="padding:3px 8px;" onclick="openPlayer('${jsStr(v.path)}', '${jsStr(v.filename)}')">▶ 播放</button>
+                      <button class="btn btn-sm btn-ghost" style="padding:3px 7px;" onclick="renameVideoUI('${jsStr(v.path)}', '${jsStr(v.filename)}')">改名</button>
+                      <button class="btn btn-sm btn-ghost" style="padding:3px 7px;" onclick="osAction('reveal', '${jsStr(v.path)}')">${esc(fmLabel)}</button>
+                      <button class="btn btn-sm btn-ghost" style="padding:3px 7px;color:#fca5a5;" onclick="trashFilesUI(['${jsStr(v.path)}'], () => openBrowserActor('${jsStr(folder)}'))">🗑</button>
+                    </div>
+                  </div>
+                </div>`;
+            }).join("")}
+           </div>`
+        : `<div class="empty-state"><h3>此目录暂无视频文件</h3><p>可以在工作台将影片归类到此目录。</p></div>`;
+
+      $("browserMain").innerHTML = `
+        <div class="lib-card" style="padding:14px 16px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:12px;">
+              ${avHtml}
+              <div>
+                <div style="font-size:16px;font-weight:700;">${actor?.category ? `<span class="cat-tag">${esc(actor.category)}</span>` : ""}${esc(actor?.name || folder)}</div>
+                <div style="font-size:12.5px;color:var(--text-dim);margin-top:2px;">共 ${vids.length} 部影片 · 点击封面直接站内播放（支持 Shift 连选批量管理）</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-sm" onclick="browserSelectAll()">✓ 全选 (${vids.length})</button>
+              <button class="btn btn-sm" onclick="switchTab('library');startAuditUI('${jsStr(folder)}')">🔎 复核此目录</button>
+              <button class="btn btn-sm btn-ghost" onclick="osAction('reveal', '${jsStr(actor?.path || "")}')">📂 ${esc(fmLabel)}</button>
+              <button class="btn btn-sm btn-ghost" onclick="state.browserSelectedActor=null;renderBrowser()">← 照片墙</button>
+            </div>
+          </div>
+          ${batchHtml}
+        </div>
+        ${gridHtml}`;
+    }
+
+    function toggleBrowserSelect(path, checked, idx, ev) {
+      const list = state.browserVideos || [];
+      if (ev && ev.shiftKey && state.browserLastIdx >= 0 && idx >= 0) {
+        const lo = Math.min(state.browserLastIdx, idx);
+        const hi = Math.max(state.browserLastIdx, idx);
+        for (let k = lo; k <= hi; k++) {
+          if (!list[k]) continue;
+          if (checked) state.browserSelected.add(list[k].path);
+          else state.browserSelected.delete(list[k].path);
+        }
+      } else {
+        if (checked) state.browserSelected.add(path);
+        else state.browserSelected.delete(path);
+      }
+      state.browserLastIdx = idx;
+      renderBrowserVideos();
+    }
+
+    function browserSelectAll() {
+      const vids = state.browserVideos || [];
+      if (state.browserSelected.size === vids.length) state.browserSelected.clear();
+      else vids.forEach((v) => state.browserSelected.add(v.path));
+      renderBrowserVideos();
+    }
+
+    async function browserBatchMove(overrideTarget = null) {
+      const paths = Array.from(state.browserSelected);
+      if (!paths.length) return;
+      const tf = (overrideTarget || $("browserBatchTarget")?.value || "").trim();
+      if (!tf) { toast("请输入目标演员目录名称", "err"); $("browserBatchTarget")?.focus(); return; }
+      await doMove(paths.map((p) => ({ src: p, target_folder: tf })));
+      state.browserSelected.clear();
+    }
+
+    async function browserBatchTrash() {
+      const paths = Array.from(state.browserSelected);
+      await trashFilesUI(paths, async () => {
+        state.browserSelected.clear();
+        await Promise.all([loadLibrary(), openBrowserActor(state.browserSelectedActor)]);
+      });
+    }
+
+    async function renameVideoUI(path, oldFilename) {
+      const next = prompt("重命名视频文件（可省略扩展名，自动保留原扩展名并同步改同名字幕）：", oldFilename);
+      if (!next || next.trim() === oldFilename) return;
+      closePlayer();
+      try {
+        await api("/api/file/rename", {
+          method: "POST",
+          body: JSON.stringify({ root_dir: state.rootDir, path, new_name: next.trim() }),
+        });
+        toast("视频重命名成功");
+        await openBrowserActor(state.browserSelectedActor);
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    // ---------------- Video Deduplication (8-Frame Contact Sheet) ----------------
+    async function loadDedupResults() {
+      try {
+        const res = await api(`/api/dedup/results?root_dir=${encodeURIComponent(state.rootDir)}&threshold=${state.dedupThreshold}`);
+        state.dedupData = res;
+        $("tabBadgeDedup").textContent = res.group_count || 0;
+        renderDedup(res);
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    function renderDedup(res) {
+      if (!res) return;
+      const fmLabel = state.platform.file_manager || "目录";
+      $("dedupStatsBar").innerHTML = `全库共 <strong>${res.total_videos}</strong> 部视频 · 已建 8 帧指纹 <strong>${res.indexed_videos}</strong> 部${res.unscanned_videos > 0 ? `（还有 <strong style="color:#fde68a;">${res.unscanned_videos}</strong> 部未扫指纹，点右上角开始扫描）` : ""} · 检出 <strong style="color:var(--accent);">${res.group_count}</strong> 组重复（多余副本 ${res.duplicate_files_count} 部，约 ${res.reclaimable_mb} MB）`;
+
+      const groups = res.groups || [];
+      if (!groups.length) {
+        $("dedupGroupsWrap").innerHTML = `
+          <div class="empty-state">
+            <h3>${res.indexed_videos === 0 ? "尚未提取视频视觉指纹" : "当前阈值下未发现重复视频"}</h3>
+            <p>${res.indexed_videos === 0 ? "点击上方「🔎 扫描全库视频指纹」，系统会为所有视频抽取 8 帧画面并缓存，随时可暂停/续跑。" : "可尝试略微调低右上角视觉阈值（如 80%）重新比对，无需重新扫描。"}</p>
+          </div>`;
+        return;
+      }
+
+      $("dedupGroupsWrap").innerHTML = groups
+        .map((g, gi) => {
+          const badge = g.match_type === "exact"
+            ? `<span class="tag tag-high">💯 ${esc(g.match_label)}</span>`
+            : `<span class="tag tag-medium">🎞 ${esc(g.match_label)}</span>`;
+          const itemsHtml = g.items
+            .map((it) => {
+              const keepTag = it.recommended_keep
+                ? `<span class="tag tag-high">👑 推荐保留（画质/体积更优）</span>`
+                : `<span class="tag tag-none">疑似重复副本</span>`;
+              const stripHtml = it.strip_thumb
+                ? `<img class="dup-strip-img" src="/thumbs/${encodeURIComponent(it.strip_thumb)}" loading="lazy" onclick="openZoom('/thumbs/${encodeURIComponent(it.strip_thumb)}', '${jsStr(it.filename)}（8 帧全片对比条）')" title="点击放大查看 8 帧高清对比图" />`
+                : "";
+              return `
+                <div class="dup-item ${it.recommended_keep ? "keep" : ""}">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+                    <div style="min-width:240px;flex:1;">
+                      <div style="font-weight:700;font-size:13.5px;word-break:break-word;">${esc(it.filename)}</div>
+                      <div style="font-size:12px;color:var(--text-dim);margin-top:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                        ${keepTag}
+                        <span class="tag">📁 ${esc(it.folder)}</span>
+                        <span>📐 ${esc(it.resolution)}</span>
+                        <span>⏱ ${esc(it.duration_text)}</span>
+                        <span>💾 ${it.size_mb} MB</span>
+                        ${it.bitrate_kbps ? `<span>⚡ ${it.bitrate_kbps} kbps</span>` : ""}
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;">
+                      <button class="btn btn-sm btn-primary" onclick="openPlayer('${jsStr(it.path)}', '${jsStr(it.filename)}')">▶ 站内播放</button>
+                      <button class="btn btn-sm btn-ghost" onclick="osAction('open', '${jsStr(it.path)}')">🎬 外部</button>
+                      <button class="btn btn-sm btn-ghost" onclick="osAction('reveal', '${jsStr(it.path)}')">📂 ${esc(fmLabel)}</button>
+                      <button class="btn btn-sm btn-danger" onclick="trashFilesUI(['${jsStr(it.path)}'], () => loadDedupResults())">🗑 移入回收站</button>
+                    </div>
+                  </div>
+                  ${stripHtml}
+                </div>`;
+            })
+            .join("");
+
+          return `
+            <div class="dup-group">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                <div style="font-weight:700;font-size:14.5px;">重复组 #${gi + 1} · 共 ${g.count} 部 ${badge}</div>
+                <span style="font-size:12px;color:var(--text-dim);">点击下方 8 帧图条可放大对比，人工确认后可单独移入回收站</span>
+              </div>
+              ${itemsHtml}
+            </div>`;
+        })
+        .join("");
+    }
+
+    async function checkDedupStatus() {
+      try {
+        const st = await api("/api/dedup/status");
+        updateDedupProgress(st);
+        if (st.status === "running" && !state.dedupPollTimer) {
+          state.dedupPollTimer = setInterval(async () => {
+            const cur = await api("/api/dedup/status");
+            updateDedupProgress(cur);
+            if (cur.status !== "running") {
+              clearInterval(state.dedupPollTimer);
+              state.dedupPollTimer = null;
+              if (cur.status === "done") toast(cur.message || "查重扫描完成");
+              else if (cur.status === "error") toast(cur.message || "查重扫描失败", "err");
+              await loadDedupResults();
+            }
+          }, 900);
+        }
+      } catch (e) {}
+    }
+
+    function updateDedupProgress(st) {
+      const running = st.status === "running";
+      $("dedupProgressWrap").style.display = running ? "block" : "none";
+      $("btnStartDedup").disabled = running;
+      $("btnPauseDedup").style.display = running ? "inline-flex" : "none";
+      $("btnCancelDedup").style.display = running ? "inline-flex" : "none";
+      if (running) {
+        $("btnPauseDedup").textContent = st.paused ? "▶ 继续" : "⏸ 暂停";
+        $("dedupProgressMsg").textContent = st.message || "扫描中...";
+        const pct = st.total > 0 ? Math.min(100, Math.round((st.current / st.total) * 100)) : 8;
+        $("dedupProgressFill").style.width = pct + "%";
+        $("dedupProgressCount").textContent = st.total > 0 ? `${st.current} / ${st.total} (${pct}%)` : "";
+      }
     }
 
     async function changeRole(folder, role) {
@@ -2135,8 +3118,11 @@
             setButtonsBusy(false);
             if (job.status === "done") toast(job.message || "识别完成");
             else if (job.status === "error") toast(job.message || "识别失败", "err");
-            else if (job.status === "cancelled") toast("任务已取消", "err");
+            else if (job.status === "cancelled") toast("任务已停止（已保留进度）", "err");
             await Promise.all([loadScan(), loadLibrary()]);
+            if (job.phase === "audit_done") {
+              await loadAuditResults(state.auditTargetFolder);
+            }
           }
         } catch (e) {}
       }, 900);
@@ -2194,6 +3180,159 @@
     }
 
     // ---------------- Events ----------------
+    $("btnParentDir").addEventListener("click", async () => {
+      const cur = $("rootDirInput").value.trim();
+      if (!cur) return;
+      try {
+        const res = await api("/api/os/parent-dir", { method: "POST", body: JSON.stringify({ path: cur }) });
+        if (res.parent && res.parent !== cur) {
+          $("rootDirInput").value = res.parent;
+          state.browserSelectedActor = null;
+          await Promise.all([loadScan(), loadLibrary()]);
+          toast(`已返回上一级目录：${res.parent}`);
+        } else {
+          toast("已经是最顶层目录");
+        }
+      } catch (e) { toast(e.message, "err"); }
+    });
+    $("btnOpenSettings").addEventListener("click", openSettings);
+    $("btnSaveSettings").addEventListener("click", async () => {
+      const h = Number($("setHighRange").value) / 100;
+      const m = Number($("setMedRange").value) / 100;
+      const c = Number($("setClRange").value) / 100;
+      try {
+        await api("/api/config", {
+          method: "POST",
+          body: JSON.stringify({ high_threshold: h, medium_threshold: m, cluster_threshold: c }),
+        });
+        state.thresholds = { high_threshold: h, medium_threshold: m, cluster_threshold: c };
+        closeSettings();
+        toast(`已更新阈值（高 ${Math.round(h*100)}% / 中 ${Math.round(m*100)}%），正在重算...`);
+        await loadScan();
+      } catch (e) { toast(e.message, "err"); }
+    });
+    $("btnPlayerSysOpen").addEventListener("click", () => { if (state.playerCurrentPath) osAction("open", state.playerCurrentPath); });
+    $("btnPlayerReveal").addEventListener("click", () => { if (state.playerCurrentPath) osAction("reveal", state.playerCurrentPath); });
+
+    $("wsSearchInput").addEventListener("input", (e) => { state.wsSearch = e.target.value; state.wsPage = 1; renderWorkspace(); });
+    $("wsBucketFilter").addEventListener("change", (e) => { state.wsBucket = e.target.value; state.wsPage = 1; renderWorkspace(); });
+    $("wsPageSize").addEventListener("change", (e) => { state.wsPageSize = Number(e.target.value) || 50; state.wsPage = 1; renderWorkspace(); });
+
+    $("btnSelectFiltered").addEventListener("click", () => {
+      for (const it of (state.wsVisibleList || [])) {
+        const tf = ($("input_" + it.id)?.value || state.targetInputs.get(it.id) || it.recommended_folder || "").trim();
+        state.selected.set(it.id, { src: it.path, target_folder: tf });
+      }
+      renderWorkspace();
+    });
+    $("btnInvertSelect").addEventListener("click", () => {
+      const start = (state.wsPage - 1) * state.wsPageSize;
+      const pageItems = (state.wsVisibleList || []).slice(start, start + state.wsPageSize);
+      for (const it of pageItems) {
+        if (state.selected.has(it.id)) state.selected.delete(it.id);
+        else {
+          const tf = ($("input_" + it.id)?.value || state.targetInputs.get(it.id) || it.recommended_folder || "").trim();
+          state.selected.set(it.id, { src: it.path, target_folder: tf });
+        }
+      }
+      renderWorkspace();
+    });
+
+    $("btnBatchMoveUnified").addEventListener("click", async () => {
+      const tf = $("floatUnifiedTarget").value.trim();
+      if (!tf) { toast("请先在输入框填写统一移入的目标目录名", "err"); $("floatUnifiedTarget").focus(); return; }
+      const items = Array.from(state.selected.values()).map((info) => ({ src: info.src, target_folder: tf }));
+      if (!items.length) return;
+      await doMove(items);
+      $("floatUnifiedTarget").value = "";
+    });
+
+    $("btnBatchTrash").addEventListener("click", async () => {
+      const paths = Array.from(state.selected.values()).map((info) => info.src);
+      await trashFilesUI(paths, async () => {
+        state.selected.clear();
+        await Promise.all([loadScan(), loadLibrary()]);
+      });
+    });
+
+    $("btnAuditLibrary").addEventListener("click", () => startAuditUI(null));
+    $("btnAuditFixAll").addEventListener("click", async () => {
+      const fixable = (state.auditData?.flagged || []).filter((x) => x.suggested_folder);
+      if (!fixable.length) return;
+      if (!confirm(`确定一键纠错移动这 ${fixable.length} 部疑似错放影片到推荐目录吗？（支持历史一键撤销）`)) return;
+      await doMove(fixable.map((x) => ({ src: x.path, target_folder: x.suggested_folder })));
+      await loadAuditResults(state.auditTargetFolder);
+    });
+
+    $("btnLibSelectAll").addEventListener("click", () => {
+      const list = state._libFiltered || [];
+      if (state.libSelected.size === list.length && list.length > 0) state.libSelected.clear();
+      else list.forEach((f) => state.libSelected.add(f.folder));
+      renderLibrary();
+    });
+    $("btnLibClearSel").addEventListener("click", () => { state.libSelected.clear(); renderLibrary(); });
+    $("btnLibBatchInbox").addEventListener("click", async () => {
+      const folders = Array.from(state.libSelected);
+      if (!folders.length) return;
+      await api("/api/library/folder-mode-batch", { method: "POST", body: JSON.stringify({ root_dir: state.rootDir, folders, mode: "inbox" }) });
+      toast(`已批量将 ${folders.length} 个目录设为待整理目录`);
+      state.libSelected.clear();
+      await Promise.all([loadLibrary(), loadScan()]);
+    });
+    $("btnLibBatchIgnore").addEventListener("click", async () => {
+      const folders = Array.from(state.libSelected);
+      if (!folders.length) return;
+      await api("/api/library/folder-mode-batch", { method: "POST", body: JSON.stringify({ root_dir: state.rootDir, folders, mode: "ignored" }) });
+      toast(`已批量忽略 ${folders.length} 个目录`);
+      state.libSelected.clear();
+      await Promise.all([loadLibrary(), loadScan()]);
+    });
+    $("btnLibBatchRole").addEventListener("click", async () => {
+      const folders = Array.from(state.libSelected);
+      if (!folders.length) return;
+      const role = $("libBatchRoleSel").value;
+      await api("/api/library/role-batch", { method: "POST", body: JSON.stringify({ root_dir: state.rootDir, folders, role }) });
+      toast(`已批量更新 ${folders.length} 个目录角色`);
+      state.libSelected.clear();
+      await loadLibrary();
+    });
+    $("btnLibBatchMoveCat").addEventListener("click", async () => {
+      const folders = Array.from(state.libSelected);
+      if (!folders.length) return;
+      const cat = $("libBatchCatInput").value.trim();
+      const res = await api("/api/library/move-category", { method: "POST", body: JSON.stringify({ root_dir: state.rootDir, folders, category: cat }) });
+      toast(`已移动 ${res.moved_count} 个目录到「${cat || "根目录一级"}」${res.errors?.length ? `（${res.errors.length} 个冲突跳过）` : ""}`);
+      state.libSelected.clear();
+      $("libBatchCatInput").value = "";
+      await Promise.all([loadLibrary(), loadScan()]);
+    });
+
+    $("browserActorSearch").addEventListener("input", renderBrowser);
+    $("browserCatSelect").addEventListener("change", renderBrowser);
+    $("browserSortSelect").addEventListener("change", renderBrowser);
+
+    $("dedupThRange").addEventListener("input", (e) => {
+      $("dedupThLabel").textContent = e.target.value + "%";
+      state.dedupThreshold = Number(e.target.value) / 100;
+      loadDedupResults();
+    });
+    $("btnStartDedup").addEventListener("click", async () => {
+      try {
+        await api("/api/dedup/start", { method: "POST", body: JSON.stringify({ root_dir: state.rootDir }) });
+        toast("已开始扫描全库视频 8 帧视觉指纹...");
+        await checkDedupStatus();
+      } catch (e) { toast(e.message, "err"); }
+    });
+    $("btnPauseDedup").addEventListener("click", async () => {
+      const st = await api("/api/dedup/status");
+      await api(st.paused ? "/api/dedup/resume" : "/api/dedup/pause", { method: "POST" });
+      await checkDedupStatus();
+    });
+    $("btnCancelDedup").addEventListener("click", async () => {
+      await api("/api/dedup/cancel", { method: "POST" });
+      toast("正在停止查重扫描并保存已提取指纹...");
+    });
+
     $("btnPickDir").addEventListener("click", async () => {
       try {
         const res = await api("/api/os/pick-dir", {

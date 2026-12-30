@@ -40,6 +40,7 @@ def main():
         "--hidden-import", "PIL",
         "--hidden-import", "requests",
         "--hidden-import", "skimage.transform",
+        "--hidden-import", "dedup_engine",
     ]
 
     if sys_name == "Darwin":
