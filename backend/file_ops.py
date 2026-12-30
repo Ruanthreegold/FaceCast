@@ -5,7 +5,7 @@ import shutil
 import platform
 import subprocess
 from datetime import datetime
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Optional
 
 VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts", ".flv", ".wmv"}
 SUBTITLE_EXTS = {".vtt", ".srt", ".ass", ".ssa", ".sub"}
@@ -129,22 +129,35 @@ def find_companions(video_path: str) -> List[str]:
     return sorted(companions)
 
 
-def list_subfolders(root_dir: str) -> Dict[str, List[str]]:
+def list_subfolders(
+    root_dir: str,
+    inbox_folders: Optional[List[str]] = None,
+    ignored_folders: Optional[List[str]] = None,
+) -> Dict[str, List[str]]:
     """
-    Supports both 1-level person folders ('Creator A') and 2-level categorized
-    folders ('Category/Creator A').
+    Supports 1-level ('Creator A') and 2-level ('Category/Creator A') folders,
+    plus user-designated inbox (to-be-sorted) and ignored folders.
     Rule:
       - Hidden dirs ('.*') are ignored.
-      - '_未分类*' dirs are treated as unclassified source buckets.
-      - If a 1st-level folder contains any non-hidden subdirectory (excluding '.face_refs'),
-        it is treated as a category container and its child dirs become 'Category/Performer'.
-      - Otherwise, the 1st-level folder itself is a performer folder.
+      - '_未分类*' dirs or folders in inbox_folders are treated as unclassified/inbox buckets.
+      - Folders in ignored_folders are completely excluded from both performer refs and target scanning.
+      - If a 1st-level folder contains non-hidden subdirs (excluding '.face_refs'), it is treated
+        as a category container and its child dirs become 'Category/Subdir'.
     """
     if not os.path.isdir(root_dir):
-        return {"performer_dirs": [], "unclassified_dirs": [], "categories": []}
+        return {
+            "performer_dirs": [],
+            "unclassified_dirs": [],
+            "ignored_dirs": [],
+            "categories": [],
+        }
+
+    inbox_set = {normalize_rel_folder(x) for x in (inbox_folders or []) if x}
+    ignored_set = {normalize_rel_folder(x) for x in (ignored_folders or []) if x}
 
     performer_dirs = []
     unclassified_dirs = []
+    ignored_dirs = []
     categories = []
 
     for name in sorted(os.listdir(root_dir)):
@@ -153,7 +166,10 @@ def list_subfolders(root_dir: str) -> Dict[str, List[str]]:
         full = os.path.join(root_dir, name)
         if not os.path.isdir(full):
             continue
-        if is_unclassified_dir(name):
+        if name in ignored_set:
+            ignored_dirs.append(name)
+            continue
+        if is_unclassified_dir(name) or name in inbox_set:
             unclassified_dirs.append(name)
             continue
 
@@ -164,16 +180,20 @@ def list_subfolders(root_dir: str) -> Dict[str, List[str]]:
         if child_dirs:
             categories.append(name)
             for child in child_dirs:
-                if is_unclassified_dir(child):
-                    unclassified_dirs.append(f"{name}/{child}")
+                rel = f"{name}/{child}"
+                if rel in ignored_set:
+                    ignored_dirs.append(rel)
+                elif is_unclassified_dir(child) or rel in inbox_set:
+                    unclassified_dirs.append(rel)
                 else:
-                    performer_dirs.append(f"{name}/{child}")
+                    performer_dirs.append(rel)
         else:
             performer_dirs.append(name)
 
     return {
         "performer_dirs": sorted(performer_dirs),
         "unclassified_dirs": sorted(unclassified_dirs),
+        "ignored_dirs": sorted(ignored_dirs),
         "categories": sorted(categories),
     }
 
@@ -203,12 +223,18 @@ def list_reference_images_in_dir(dir_path: str) -> List[str]:
     return imgs
 
 
-def scan_target_videos(root_dir: str, include_root: bool = True, include_unclassified: bool = True) -> List[Dict[str, Any]]:
+def scan_target_videos(
+    root_dir: str,
+    include_root: bool = True,
+    include_unclassified: bool = True,
+    inbox_folders: Optional[List[str]] = None,
+    ignored_folders: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
     targets = []
     if not os.path.isdir(root_dir):
         return targets
 
-    folders = list_subfolders(root_dir)
+    folders = list_subfolders(root_dir, inbox_folders=inbox_folders, ignored_folders=ignored_folders)
 
     def add_video(bucket: str, full_path: str):
         st = os.stat(full_path)

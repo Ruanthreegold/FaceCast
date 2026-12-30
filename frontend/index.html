@@ -419,6 +419,20 @@
     .sim-vs.med { background: var(--amber-soft); color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); }
     .sim-vs.low { background: rgba(100, 116, 139, 0.2); color: #94a3b8; border-color: var(--border); }
     .lib-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+    .lib-card.mixed-warn { border-color: rgba(245, 158, 11, 0.55); background: linear-gradient(180deg, rgba(245, 158, 11, 0.08), var(--card) 55%); }
+    .mixed-banner {
+      margin-top: 12px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      border-radius: 12px;
+      padding: 12px 16px;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .mixed-banner.visible { display: flex; }
     .lib-top { display: flex; gap: 12px; align-items: center; }
     .lib-name { font-size: 14.5px; font-weight: 700; word-break: break-word; }
     .lib-sub { font-size: 12px; color: var(--text-dim); margin-top: 3px; }
@@ -585,7 +599,7 @@
 
       <div class="scope-checks">
         <label><input type="checkbox" id="chkRoot" checked /> 根目录新片</label>
-        <label><input type="checkbox" id="chkUnclassified" checked /> _未分类-* 目录</label>
+        <label><input type="checkbox" id="chkUnclassified" checked /> 待整理目录</label>
       </div>
 
       <button class="btn btn-primary" id="btnAnalyze">⚡ 增量人脸识别</button>
@@ -740,8 +754,9 @@
       <div class="lib-toolbar">
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
           <div class="subtabs">
-            <button class="subtab-btn active" id="subtabLocal" onclick="setLibView('local')">📁 我的片库目录 (<span id="localLibCount">0</span>)</button>
-            <button class="subtab-btn" id="subtabPresets" onclick="setLibView('presets')">✨ 预设人脸图鉴库 (<span id="presetLibCount">0</span>)</button>
+            <button class="subtab-btn active" id="subtabLocal" onclick="setLibView('local')">📁 演员目录 (<span id="localLibCount">0</span>)</button>
+            <button class="subtab-btn" id="subtabPresets" onclick="setLibView('presets')">✨ 预设图鉴库 (<span id="presetLibCount">0</span>)</button>
+            <button class="subtab-btn" id="subtabSpecial" onclick="setLibView('special')">📥 待整理 / 已忽略 (<span id="specialLibCount">0</span>)</button>
           </div>
           <input id="libSearch" class="search-input" placeholder="搜索人物或分类..." style="width:220px;" />
           <span id="libStatsText" style="font-size:12.5px;color:var(--text-dim);"></span>
@@ -750,6 +765,18 @@
           <button class="btn btn-sm btn-success" id="btnFindSimilarLib">🔍 库内查相似 / 合并目录</button>
           <button class="btn btn-sm btn-primary" id="btnIndexMissingRefs">⚡ 补全未建库演员特征</button>
           <button class="btn btn-sm btn-danger" id="btnClearPresets" style="display:none;">🗑 清空图鉴库</button>
+        </div>
+      </div>
+
+      <!-- Suspected Mixed Folder Warning Banner -->
+      <div class="mixed-banner" id="mixedBanner">
+        <div>
+          <div style="font-size:13.5px;font-weight:700;color:#fde68a;" id="mixedBannerTitle">⚠ 检测到疑似杂片/合集目录</div>
+          <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">这些目录看起来装着多个不同演员的杂片（非单人演员文件夹）。转为「待整理目录」后，里面的影片会立刻进入「待分类工作台」按人脸/片名归类！</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-sm btn-primary" id="btnAllMixedToInbox">📥 全部转为待整理</button>
+          <button class="btn btn-sm btn-ghost" id="btnAllMixedToIgnored">🚫 全部忽略</button>
         </div>
       </div>
 
@@ -876,8 +903,10 @@
       scanData: null,
       libraryData: [],
       libraryCategories: [],
+      inboxFolders: [],
+      ignoredFolders: [],
       libCategoryFilter: "__all__",
-      libView: "local", // local | presets
+      libView: "local", // local | presets | special
       presetsData: [],
       presetFiles: [],
       historyData: [],
@@ -1148,10 +1177,13 @@
         ]);
         state.libraryData = data.folders || [];
         state.libraryCategories = data.categories || [];
+        state.inboxFolders = data.inbox_folders || [];
+        state.ignoredFolders = data.ignored_folders || [];
         state.presetsData = pdata.presets || [];
         $("tabBadgeLibrary").textContent = state.libraryData.length + (state.presetsData.length ? `+${state.presetsData.length}` : "");
         $("localLibCount").textContent = state.libraryData.length;
         $("presetLibCount").textContent = state.presetsData.length;
+        $("specialLibCount").textContent = state.inboxFolders.length + state.ignoredFolders.length;
         renderLibrary();
       } catch (e) {
         toast(e.message, "err");
@@ -1287,8 +1319,12 @@
                 .map((c) => {
                   const pct = Math.round(c.centroid_sim * 100);
                   const chosen = curTarget === c.folder;
-                  const scoreCls = c.by_filename || pct >= 52 ? "high" : pct >= 40 ? "med" : "";
-                  const scoreText = c.by_filename ? "片名直接命中" : `相似度 ${pct}%${c.role === "male" ? " · 男主" : ""}`;
+                  const scoreCls = c.by_filename || pct >= 52 ? "high" : (c.by_filename_hint || pct >= 40) ? "med" : "";
+                  const scoreText = c.by_filename
+                    ? (c.is_preset ? "片名命中图鉴库" : "片名直接命中")
+                    : c.by_filename_hint
+                    ? "📝 片名提取署名"
+                    : `相似度 ${pct}%${c.role === "male" ? " · 男主" : ""}`;
                   const refList = (c.ref_avatars && c.ref_avatars.length) ? c.ref_avatars : (c.ref_avatar ? [c.ref_avatar] : []);
                   const refAv = renderSingleAvatar(refList, c.folder, "avatar-sm", "无图", true);
                   const presetBadge = c.is_preset ? `<span class="preset-tag">✨图鉴</span>` : "";
@@ -1554,13 +1590,33 @@
       } catch (e) { toast(e.message, "err"); }
     }
 
+    async function setFolderModeUI(folder, mode) {
+      try {
+        await api("/api/library/folder-mode", {
+          method: "POST",
+          body: JSON.stringify({ root_dir: state.rootDir, folder, mode }),
+        });
+        const label = mode === "inbox" ? "待整理目录（影片已进入工作台）" : mode === "ignored" ? "已忽略目录" : "演员参考目录";
+        toast(`已将「${folder}」设为${label}`);
+        await Promise.all([loadLibrary(), loadScan()]);
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    async function batchSetMixedMode(mode) {
+      const mixed = (state.libraryData || []).filter((x) => x.suspected_mixed).map((x) => x.folder);
+      if (!mixed.length) return;
+      try {
+        await api("/api/library/folder-mode-batch", {
+          method: "POST",
+          body: JSON.stringify({ root_dir: state.rootDir, folders: mixed, mode }),
+        });
+        toast(`已批量将 ${mixed.length} 个目录设为${mode === "inbox" ? "待整理目录" : "忽略目录"}`);
+        await Promise.all([loadLibrary(), loadScan()]);
+      } catch (e) { toast(e.message, "err"); }
+    }
+
     function setLibView(v) {
       state.libView = v;
-      $("subtabLocal").classList.toggle("active", v === "local");
-      $("subtabPresets").classList.toggle("active", v === "presets");
-      $("btnFindSimilarLib").style.display = v === "local" ? "inline-flex" : "none";
-      $("btnIndexMissingRefs").style.display = v === "local" ? "inline-flex" : "none";
-      $("btnClearPresets").style.display = v === "presets" && state.presetsData.length ? "inline-flex" : "none";
       renderLibrary();
     }
 
@@ -1573,9 +1629,61 @@
       const kw = ($("libSearch")?.value || "").trim().toLowerCase();
       $("subtabLocal").classList.toggle("active", state.libView === "local");
       $("subtabPresets").classList.toggle("active", state.libView === "presets");
+      $("subtabSpecial").classList.toggle("active", state.libView === "special");
       $("btnFindSimilarLib").style.display = state.libView === "local" ? "inline-flex" : "none";
       $("btnIndexMissingRefs").style.display = state.libView === "local" ? "inline-flex" : "none";
       $("btnClearPresets").style.display = state.libView === "presets" && state.presetsData.length ? "inline-flex" : "none";
+      $("mixedBanner").classList.remove("visible");
+
+      if (state.libView === "special") {
+        $("libCategoryPills").style.display = "none";
+        const inbox = state.inboxFolders || [];
+        const ignored = state.ignoredFolders || [];
+        $("libStatsText").textContent = `待整理目录 ${inbox.length} 个（会纳入工作台分类） · 已忽略目录 ${ignored.length} 个`;
+        const allSp = [
+          ...inbox.map((x) => ({ ...x, mode: "inbox" })),
+          ...ignored.map((x) => ({ ...x, mode: "ignored" })),
+        ].filter((x) => !kw || x.folder.toLowerCase().includes(kw));
+
+        if (!allSp.length) {
+          $("libGrid").innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><h3>暂无手动标记的待整理或忽略目录</h3><p>在「演员目录」卡片上点击「📥 待整理」或「🚫 忽略」即可把非单人演员的杂片/合集目录移到这里管理。</p></div>`;
+          return;
+        }
+        const fmLabel = state.platform.file_manager || "目录";
+        $("libGrid").innerHTML = allSp
+          .map((f) => {
+            const isInbox = f.mode === "inbox";
+            const badge = isInbox
+              ? `<span class="tag tag-unscanned">📥 待整理目录（已进入工作台）</span>`
+              : `<span class="tag tag-none">🚫 已忽略（不扫描不拆散）</span>`;
+            const switchBtn = isInbox
+              ? `<button class="btn btn-sm btn-ghost" onclick="setFolderModeUI('${jsStr(f.folder)}', 'ignored')">改为忽略</button>`
+              : `<button class="btn btn-sm btn-primary" onclick="setFolderModeUI('${jsStr(f.folder)}', 'inbox')">改为待整理</button>`;
+            const restoreBtn = f.is_default_unclassified
+              ? ""
+              : `<button class="btn btn-sm btn-ghost" onclick="setFolderModeUI('${jsStr(f.folder)}', 'performer')">恢复为演员目录</button>`;
+            return `
+              <div class="lib-card">
+                <div class="lib-top">
+                  <div class="avatar avatar-lg avatar-placeholder">${isInbox ? "📥<br>待整理" : "🚫<br>已忽略"}</div>
+                  <div style="min-width:0;flex:1;">
+                    <div class="lib-name">${esc(f.folder)}</div>
+                    <div class="lib-sub">${f.video_count} 部影片</div>
+                    <div style="margin-top:6px;">${badge}</div>
+                  </div>
+                </div>
+                <div class="lib-bottom">
+                  <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                    ${switchBtn}
+                    ${restoreBtn}
+                  </div>
+                  <button class="btn btn-sm btn-ghost" onclick="osAction('reveal', '${jsStr(f.path)}')">${esc(fmLabel)}</button>
+                </div>
+              </div>`;
+          })
+          .join("");
+        return;
+      }
 
       if (state.libView === "presets") {
         $("libCategoryPills").style.display = "none";
@@ -1616,6 +1724,11 @@
 
       const all = state.libraryData || [];
       const cats = state.libraryCategories || [];
+      const mixedFolders = all.filter((x) => x.suspected_mixed);
+      if (mixedFolders.length > 0) {
+        $("mixedBannerTitle").textContent = `⚠ 检测到 ${mixedFolders.length} 个疑似杂片 / 分类合集目录（${mixedFolders.slice(0, 4).map((x) => x.folder).join("、")}${mixedFolders.length > 4 ? " 等" : ""}）`;
+        $("mixedBanner").classList.add("visible");
+      }
       const indexedCount = all.filter((x) => x.indexed).length;
       const fmLabel = state.platform.file_manager || "目录";
       const catSummary = cats.length ? ` · 含 ${cats.length} 个二级分类` : "";
@@ -1662,24 +1775,30 @@
 
           const photoTag = f.photo_count > 0 ? ` · ${f.photo_count} 张参考照` : "";
           const catBadge = f.category ? `<span class="cat-tag">${esc(f.category)}</span>` : "";
+          const mixedTag = f.suspected_mixed
+            ? `<div style="margin-top:5px;"><span class="tag tag-medium">⚠ ${esc(f.mixed_reason || "疑似杂片目录")}</span></div>`
+            : "";
 
           return `
-            <div class="lib-card">
+            <div class="lib-card ${f.suspected_mixed ? "mixed-warn" : ""}">
               <div class="lib-top">
                 <div style="display:flex;gap:6px;flex-shrink:0;">${avHtml}</div>
                 <div style="min-width:0;flex:1;">
                   <div class="lib-name">${catBadge}${esc(f.name || f.folder)}</div>
                   <div class="lib-sub">${f.video_count} 部影片${photoTag}</div>
                   <div style="margin-top:6px;">${statusTag}</div>
+                  ${mixedTag}
                 </div>
               </div>
-              <div class="lib-bottom">
+              <div class="lib-bottom" style="flex-wrap:wrap;">
                 <select class="role-select" onchange="changeRole('${jsStr(f.folder)}', this.value)">
                   <option value="female" ${f.role === "female" ? "selected" : ""}>女演员</option>
                   <option value="dual" ${f.role === "dual" ? "selected" : ""}>双女主</option>
                   <option value="male" ${f.role === "male" ? "selected" : ""}>男演员/频道</option>
                 </select>
-                <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                  <button class="btn btn-sm ${f.suspected_mixed ? "btn-primary" : "btn-ghost"}" onclick="setFolderModeUI('${jsStr(f.folder)}', 'inbox')" title="把此目录标记为待整理杂片，其影片进入工作台按人脸/片名归类">📥 待整理</button>
+                  <button class="btn btn-sm btn-ghost" onclick="setFolderModeUI('${jsStr(f.folder)}', 'ignored')" title="忽略此目录，既不当演员也不移动里面的影片">🚫 忽略</button>
                   <button class="btn btn-sm btn-ghost" onclick="loadSimilarFolders('${jsStr(f.folder)}', false)" title="用人脸特征比对所有已有演员目录">查相似</button>
                   <button class="btn btn-sm btn-ghost" onclick="renameFolderUI('${jsStr(f.folder)}')" title="支持改为 分类/演员名 移动到二级分类">改名</button>
                   <button class="btn btn-sm btn-ghost" onclick="refreshOneRef('${jsStr(f.folder)}')">刷新</button>
@@ -2126,6 +2245,8 @@
     });
     $("btnIndexMissingRefs").addEventListener("click", () => triggerAnalyze("incremental"));
     $("btnFindSimilarLib").addEventListener("click", () => loadSimilarFolders(null, false));
+    $("btnAllMixedToInbox").addEventListener("click", () => batchSetMixedMode("inbox"));
+    $("btnAllMixedToIgnored").addEventListener("click", () => batchSetMixedMode("ignored"));
     $("btnPauseResumeJob").addEventListener("click", async () => {
       try {
         if (isJobPaused) {

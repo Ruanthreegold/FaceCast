@@ -122,6 +122,18 @@ class RoleUpdateRequest(BaseModel):
     role: str
 
 
+class FolderModeRequest(BaseModel):
+    root_dir: str
+    folder: str
+    mode: str  # performer | inbox | ignored
+
+
+class BatchFolderModeRequest(BaseModel):
+    root_dir: str
+    folders: List[str]
+    mode: str
+
+
 class RenameRequest(BaseModel):
     root_dir: str
     old_name: str
@@ -281,8 +293,29 @@ def get_library(root_dir: Optional[str] = Query(default=None)):
         "root_dir": rdir,
         "folders": overview["folders"],
         "categories": overview["categories"],
+        "inbox_folders": overview.get("inbox_folders", []),
+        "ignored_folders": overview.get("ignored_folders", []),
         "presets_count": overview.get("presets_count", 0),
     }
+
+
+@app.post("/api/library/folder-mode")
+def update_folder_mode(req: FolderModeRequest):
+    try:
+        engine.set_folder_mode(req.root_dir, req.folder, req.mode)
+        return {"ok": True, "folder": req.folder, "mode": req.mode}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/library/folder-mode-batch")
+def update_folder_mode_batch(req: BatchFolderModeRequest):
+    try:
+        for f in req.folders:
+            engine.set_folder_mode(req.root_dir, f, req.mode)
+        return {"ok": True, "count": len(req.folders), "mode": req.mode}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.get("/api/presets")

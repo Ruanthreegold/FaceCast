@@ -306,49 +306,111 @@ def compare_arrays(c_a: np.ndarray, reps_a: np.ndarray, c_b: np.ndarray, reps_b:
     return centroid_sim, top3_sim, max_sim
 
 
-def match_by_filename(filename: str, performer_dirs: List[str], aliases: Dict[str, str]) -> Optional[Dict[str, Any]]:
+GENERIC_NON_PERFORMER_PATTERNS = [
+    r"^\d+$",
+    r"^新建文件夹(\s*\(\d+\))?$",
+    r"^new\s*folder(\s*\(\d+\))?$",
+    r"^(video|videos|movie|movies|clip|clips|download|downloads|quark|baidu|temp|tmp|misc|other|others|main|all|test|backup)$",
+    r"(合集|大赛|精选|伦理|分类|待整理|未分类|杂项|收藏|下载|网盘|夸克)",
+]
+
+
+def is_generic_folder_name(leaf_name: str) -> bool:
+    clean = leaf_name.strip().lower()
+    if not clean:
+        return True
+    for pat in GENERIC_NON_PERFORMER_PATTERNS:
+        if re.search(pat, clean, re.IGNORECASE):
+            return True
+    return False
+
+
+def _build_latin_name_pattern(clean_name: str) -> str:
+    tokens = [re.escape(t) for t in re.split(r"[\s._-]+", clean_name.lower()) if t]
+    if not tokens:
+        return re.escape(clean_name.lower())
+    return r"(?<![A-Za-z0-9])" + r"[\s._-]+".join(tokens) + r"(?![A-Za-z0-9])"
+
+
+def match_by_filename(
+    filename: str,
+    performer_dirs: List[str],
+    aliases: Dict[str, str],
+    preset_entries: Optional[List[Dict[str, Any]]] = None,
+) -> Optional[Dict[str, Any]]:
     fname_lower = filename.lower()
-    # Sort by performer leaf name length descending
+    # 1. Local performer folders (longest leaf name first)
     sorted_dirs = sorted(performer_dirs, key=lambda x: len(split_category_and_name(x)[1].strip()), reverse=True)
     for folder in sorted_dirs:
         _, leaf = split_category_and_name(folder)
         clean = leaf.strip()
-        if len(clean) < 3 or clean.startswith("_"):
+        if len(clean) < 3 or clean.startswith("_") or is_generic_folder_name(clean):
             continue
         if " & " in clean:
             parts = [p.strip().lower() for p in clean.split(" & ") if p.strip()]
             if parts and all(p in fname_lower for p in parts):
-                return {"folder": folder, "reason": f"文件名包含「{clean}」"}
+                return {"folder": folder, "reason": f"文件名包含「{clean}」", "is_preset": False}
             continue
         if re.fullmatch(r"[A-Za-z0-9 _.-]+", clean):
-            pattern = r"(?<![A-Za-z0-9])" + re.escape(clean.lower()) + r"(?![A-Za-z0-9])"
-            if re.search(pattern, fname_lower):
-                return {"folder": folder, "reason": f"文件名命中「{clean}」"}
+            if re.search(_build_latin_name_pattern(clean), fname_lower):
+                return {"folder": folder, "reason": f"文件名命中「{clean}」", "is_preset": False}
         else:
             if clean.lower() in fname_lower:
-                return {"folder": folder, "reason": f"文件名命中「{clean}」"}
+                return {"folder": folder, "reason": f"文件名命中「{clean}」", "is_preset": False}
 
-    # Alias match (matches either exact folder path or leaf name in 2-level hierarchy)
+    # 2. Custom aliases
     for alias, target_name in aliases.items():
         if alias.lower() not in fname_lower:
             continue
         if target_name in performer_dirs:
-            return {"folder": target_name, "reason": f"片名别名「{alias}」→ {target_name}"}
+            return {"folder": target_name, "reason": f"片名别名「{alias}」→ {target_name}", "is_preset": False}
         for folder in performer_dirs:
             _, leaf = split_category_and_name(folder)
             if leaf.strip().lower() == target_name.strip().lower():
-                return {"folder": folder, "reason": f"片名别名「{alias}」→ {folder}"}
+                return {"folder": folder, "reason": f"片名别名「{alias}」→ {folder}", "is_preset": False}
+
+    # 3. Preset Face Bank names (longest name first)
+    if preset_entries:
+        sorted_presets = sorted(preset_entries, key=lambda x: len(x["name"].strip()), reverse=True)
+        for pe in sorted_presets:
+            clean = pe["name"].strip()
+            if len(clean) < 3 or is_generic_folder_name(clean):
+                continue
+            matched = False
+            if re.fullmatch(r"[A-Za-z0-9 _.-]+", clean):
+                if re.search(_build_latin_name_pattern(clean), fname_lower):
+                    matched = True
+            else:
+                if clean.lower() in fname_lower:
+                    matched = True
+            if matched:
+                return {
+                    "folder": pe["folder"],
+                    "reason": f"文件名命中图鉴库「{clean}」",
+                    "is_preset": pe["is_preset"],
+                    "ref_avatar": pe.get("avatar"),
+                    "ref_avatars": pe.get("avatars", []),
+                }
 
     return None
 
 
 def extract_filename_hint(filename: str) -> Optional[str]:
-    m = re.search(r"(?:feat\.|主演_)\s*([A-Za-z0-9\u4e00-\u9fff ._'-]{3,40}?)(?:\s+by\s+|\s+频道_|\s*[–—\-_|])", filename, re.IGNORECASE)
+    stem = os.path.splitext(filename)[0]
+    m = re.search(r"(?:feat\.|ft\.|主演_)\s*([A-Za-z0-9\u4e00-\u9fff ._'-]{3,40}?)(?:\s+by\s+|\s+频道_|\s*[–—\-_|]|$)", stem, re.IGNORECASE)
     if m:
-        return m.group(1).strip()
-    m2 = re.search(r"@([A-Za-z0-9_.-]{3,30})", filename)
+        cand = m.group(1).strip(" ._-")
+        if len(cand) >= 3 and not is_generic_folder_name(cand):
+            return cand
+    m2 = re.search(r"@([A-Za-z0-9_.-]{3,30})", stem)
     if m2:
         return m2.group(1).strip()
+    # Pattern: "Title - Performer Name - Site.com" (e.g. "... - Lily Cute - ExampleSite.com")
+    parts = [p.strip() for p in stem.split(" - ") if p.strip()]
+    if len(parts) >= 3 and re.search(r"\.(com|net|tv|cc|org)$", parts[-1], re.IGNORECASE):
+        mid = parts[-2]
+        if 3 <= len(mid) <= 32 and len(mid.split()) <= 3 and not is_generic_folder_name(mid):
+            return mid
     return None
 
 
@@ -437,6 +499,7 @@ class FaceOrganizerEngine:
             "download_cookies_browser": "",
             "download_concurrency": 3,
             "download_fragment_threads": 8,
+            "folder_modes_by_root": {},
         }
         if os.path.isfile(self.config_path):
             try:
@@ -531,6 +594,36 @@ class FaceOrganizerEngine:
                     else:
                         raise
             return self._model
+
+    def get_folder_modes(self, root_dir: str) -> Tuple[List[str], List[str]]:
+        """Returns (inbox_folders, ignored_folders) configured for root_dir."""
+        rkey = os.path.realpath(root_dir)
+        by_root = self.config.get("folder_modes_by_root", {})
+        modes = by_root.get(rkey, {}) if isinstance(by_root, dict) else {}
+        inbox = [f for f, m in modes.items() if m == "inbox"]
+        ignored = [f for f, m in modes.items() if m == "ignored"]
+        return inbox, ignored
+
+    def set_folder_mode(self, root_dir: str, folder: str, mode: str):
+        """Sets a folder's mode for root_dir: 'performer' | 'inbox' | 'ignored'."""
+        if mode not in {"performer", "inbox", "ignored"}:
+            raise ValueError("mode 必须是 performer / inbox / ignored")
+        rkey = os.path.realpath(root_dir)
+        by_root = dict(self.config.get("folder_modes_by_root", {}))
+        modes = dict(by_root.get(rkey, {}))
+        clean_f = folder.replace("\\", "/").strip("/")
+        if mode == "performer":
+            modes.pop(clean_f, None)
+        else:
+            modes[clean_f] = mode
+            # Remove stale performer reference cache so this folder never falsely matches as an actor
+            self.remove_ref_cache(root_dir, clean_f)
+        by_root[rkey] = modes
+        self.save_config({"folder_modes_by_root": by_root})
+
+    def get_subfolders_for_root(self, root_dir: str) -> Dict[str, List[str]]:
+        inbox, ignored = self.get_folder_modes(root_dir)
+        return list_subfolders(root_dir, inbox_folders=inbox, ignored_folders=ignored)
 
     def get_folder_role(self, folder: str) -> str:
         _, leaf = split_category_and_name(folder)
@@ -889,9 +982,16 @@ class FaceOrganizerEngine:
         include_unclassified: bool = True,
         cluster_mode: str = "unmatched",  # unmatched | all
     ) -> Dict[str, Any]:
-        folders = list_subfolders(root_dir)
+        folders = self.get_subfolders_for_root(root_dir)
         performer_dirs = folders["performer_dirs"]
-        targets = scan_target_videos(root_dir, include_root, include_unclassified)
+        inbox, ignored = self.get_folder_modes(root_dir)
+        targets = scan_target_videos(
+            root_dir,
+            include_root,
+            include_unclassified,
+            inbox_folders=inbox,
+            ignored_folders=ignored,
+        )
         aliases = self.config.get("aliases", DEFAULT_ALIASES)
         high_th = float(self.config.get("high_threshold", 0.52))
         med_th = float(self.config.get("medium_threshold", 0.40))
@@ -943,7 +1043,7 @@ class FaceOrganizerEngine:
         cluster_candidate_indices = []
 
         for idx, tinfo in enumerate(targets):
-            fn_match = match_by_filename(tinfo["filename"], performer_dirs, aliases)
+            fn_match = match_by_filename(tinfo["filename"], performer_dirs, aliases, preset_entries=preset_entries)
             fn_hint = extract_filename_hint(tinfo["filename"])
 
             tkey = self._target_key(tinfo["path"])
@@ -1110,9 +1210,11 @@ class FaceOrganizerEngine:
                 match_source = fn_match["reason"]
                 confidence = "high"
                 if not any(c["folder"] == recommended_folder for c in top_candidates):
-                    ref_av = None
-                    if recommended_folder in ref_entries and ref_entries[recommended_folder]["clusters"]:
+                    ref_av = fn_match.get("ref_avatar")
+                    ref_avs = fn_match.get("ref_avatars") or []
+                    if not ref_av and recommended_folder in ref_entries and ref_entries[recommended_folder]["clusters"]:
                         ref_av = ref_entries[recommended_folder]["clusters"][0].get("avatar")
+                        ref_avs = ref_entries[recommended_folder].get("avatars", [])
                     top_candidates.insert(0, {
                         "folder": recommended_folder,
                         "role": self.get_folder_role(recommended_folder),
@@ -1122,7 +1224,8 @@ class FaceOrganizerEngine:
                         "max_sim": 1.0,
                         "matched_faces": 0,
                         "ref_avatar": ref_av,
-                        "ref_avatars": ref_entries[recommended_folder].get("avatars", []) if recommended_folder in ref_entries else [],
+                        "ref_avatars": ref_avs,
+                        "is_preset": bool(fn_match.get("is_preset")),
                         "by_filename": True,
                     })
                     top_candidates = top_candidates[:3]
@@ -1137,6 +1240,25 @@ class FaceOrganizerEngine:
                 src_tag = "图鉴库" if best_face.get("is_preset") else ""
                 match_source = f"{src_tag}疑似匹配 ({int(best_sim * 100)}%，建议肉眼复核)"
                 confidence = "medium"
+            elif fn_hint:
+                # Filename contains an explicit credit (feat. / 主演_ / @handle) not yet in local/preset library
+                recommended_folder = fn_hint
+                match_source = f"片名提取署名「{fn_hint}」（将新建目录，建议复核）"
+                confidence = "medium"
+                top_candidates.insert(0, {
+                    "folder": fn_hint,
+                    "role": "female",
+                    "score": 0.9,
+                    "centroid_sim": 0.9,
+                    "top3_sim": 0.9,
+                    "max_sim": 0.9,
+                    "matched_faces": 0,
+                    "ref_avatar": None,
+                    "ref_avatars": [],
+                    "is_preset": False,
+                    "by_filename_hint": True,
+                })
+                top_candidates = top_candidates[:3]
             else:
                 if has_face_data:
                     confidence = "none"
@@ -1292,7 +1414,7 @@ class FaceOrganizerEngine:
         }
 
     def get_library_overview(self, root_dir: str) -> Dict[str, Any]:
-        folders = list_subfolders(root_dir)
+        folders = self.get_subfolders_for_root(root_dir)
         out = []
         for folder in folders["performer_dirs"]:
             fpath = folder_to_abs(root_dir, folder)
@@ -1306,6 +1428,19 @@ class FaceOrganizerEngine:
             indexed = bool(rm and rm.get("sig") == sig and rm.get("clusters"))
             stale = bool(rm and rm.get("sig") != sig)
             avatars = rm.get("avatars", []) if rm else []
+
+            # Detect suspected mixed/non-performer folder
+            suspected_mixed = False
+            mixed_reason = ""
+            if is_generic_folder_name(leaf):
+                suspected_mixed = True
+                mixed_reason = "目录名疑似杂片/分类合集"
+            elif rm and rm.get("videos_sampled", 0) >= 3 and rm.get("clusters"):
+                max_vids_in_cluster = max((c.get("videos", 0) for c in rm["clusters"]), default=0)
+                if max_vids_in_cluster <= 1:
+                    suspected_mixed = True
+                    mixed_reason = "跨片人脸不一致（疑似多演员混杂目录）"
+
             out.append({
                 "folder": folder,
                 "category": cat,
@@ -1319,10 +1454,34 @@ class FaceOrganizerEngine:
                 "total_faces": rm.get("total_faces", 0) if rm else 0,
                 "avatars": avatars,
                 "updated_at": rm.get("updated_at") if rm else None,
+                "suspected_mixed": suspected_mixed,
+                "mixed_reason": mixed_reason,
             })
+
+        # Also list inbox & ignored folders so users can view or restore them anytime
+        inbox_list = []
+        for udir in folders["unclassified_dirs"]:
+            upath = folder_to_abs(root_dir, udir)
+            inbox_list.append({
+                "folder": udir,
+                "path": upath,
+                "video_count": len(list_videos_in_dir(upath)),
+                "is_default_unclassified": os.path.basename(udir).startswith("_未分类"),
+            })
+        ignored_list = []
+        for idir in folders.get("ignored_dirs", []):
+            ipath = folder_to_abs(root_dir, idir)
+            ignored_list.append({
+                "folder": idir,
+                "path": ipath,
+                "video_count": len(list_videos_in_dir(ipath)),
+            })
+
         return {
             "folders": out,
             "categories": folders.get("categories", []),
+            "inbox_folders": inbox_list,
+            "ignored_folders": ignored_list,
             "presets_count": len(self.preset_meta),
         }
 
@@ -1732,7 +1891,7 @@ class FaceOrganizerEngine:
         (e.g. a newly photo-created folder vs an existing '_待命名演员-1' folder).
         If target_folder is given, returns Top-5 matches for that specific folder regardless of min_sim.
         """
-        folders = list_subfolders(root_dir)["performer_dirs"]
+        folders = self.get_subfolders_for_root(root_dir)["performer_dirs"]
         entries = []
         for folder in folders:
             rk = self._ref_key(root_dir, folder)
@@ -1938,7 +2097,7 @@ class FaceOrganizerEngine:
                 })
                 return
 
-            folders = list_subfolders(root_dir)
+            folders = self.get_subfolders_for_root(root_dir)
             performer_dirs = folders["performer_dirs"]
             force_refs = (mode == "rebuild_refs")
 
@@ -1994,7 +2153,21 @@ class FaceOrganizerEngine:
                 return
 
             # Phase 2: Target videos
-            targets = scan_target_videos(root_dir, include_root, include_unclassified)
+            inbox, ignored = self.get_folder_modes(root_dir)
+            targets = scan_target_videos(
+                root_dir,
+                include_root,
+                include_unclassified,
+                inbox_folders=inbox,
+                ignored_folders=ignored,
+            )
+            # Build preset name list so we can skip slow frame decoding for videos already matched by filename!
+            preset_for_fn = [
+                {"name": pn, "folder": pn, "is_preset": True}
+                for pn in self.preset_meta.keys()
+            ]
+            aliases = self.config.get("aliases", DEFAULT_ALIASES)
+
             self.job_state.update({
                 "phase": "targets",
                 "message": f"正在扫描 {len(targets)} 部待分类影片...",
@@ -2012,6 +2185,13 @@ class FaceOrganizerEngine:
             for idx, tinfo in enumerate(targets, 1):
                 if self._wait_if_paused(flush_tgts):
                     break
+                # In incremental mode, skip slow face extraction if filename already directly matches a known performer/preset
+                if mode == "incremental" and match_by_filename(tinfo["filename"], performer_dirs, aliases, preset_entries=preset_for_fn):
+                    self.job_state.update({
+                        "current": idx,
+                        "message": f"[片名已命中跳过抽帧 {idx}/{len(targets)}] {tinfo['filename'][:42]}",
+                    })
+                    continue
                 self.job_state.update({
                     "current": idx,
                     "message": f"[待分类影片 {idx}/{len(targets)}] {tinfo['filename'][:45]}",
