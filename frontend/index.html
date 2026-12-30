@@ -938,6 +938,8 @@
           <option value="videos_desc">按影片数最多</option>
           <option value="name_asc">按名称 A-Z</option>
         </select>
+        <button class="btn btn-sm btn-primary" id="btnBrowserExtractHd" title="从尚未提取特征的演员文件夹视频中自动抽取 320×320 高清正脸，替换模糊图鉴小图">✨ 提取高清视频头像</button>
+        <button class="btn btn-sm btn-ghost" id="btnBrowserRebuildHd" title="将全部演员目录重新抽取为 320×320 高清多角度头像">🔄 全部重建 320px</button>
         <span id="browserSummary" style="font-size:12.5px;color:var(--text-dim);margin-left:auto;"></span>
       </div>
 
@@ -1387,17 +1389,17 @@
     const galleryRegistry = new Map();
     let gallerySeq = 0;
 
-    function renderSingleAvatar(avatars, title, sizeCls = "", emptyText = "无图", stopProp = false) {
+    function renderSingleAvatar(avatars, title, sizeCls = "", emptyText = "无图", stopProp = false, folderForCover = "") {
       const list = (avatars || []).filter(Boolean);
       if (!list.length) {
         return `<div class="avatar ${sizeCls} avatar-placeholder">${emptyText}</div>`;
       }
       const key = "g_" + (++gallerySeq);
-      galleryRegistry.set(key, { title, avatars: list });
+      galleryRegistry.set(key, { title, avatars: list, folder: folderForCover || "" });
       const stop = stopProp ? "event.stopPropagation();" : "";
       const badge = list.length > 1 ? `<span class="avatar-count">×${list.length}</span>` : "";
       return `
-        <span class="avatar-wrap" onclick="${stop}openGalleryByKey('${key}')" title="点击查看全部 ${list.length} 张参考人脸">
+        <span class="avatar-wrap" onclick="${stop}openGalleryByKey('${key}')" title="点击查看全部 ${list.length} 张参考人脸${folderForCover ? "（可自选封面头像）" : ""}">
           <img class="avatar ${sizeCls}" src="/avatars/${encodeURIComponent(list[0])}" />
           ${badge}
         </span>`;
@@ -1407,16 +1409,40 @@
       const entry = galleryRegistry.get(key);
       if (!entry || !entry.avatars.length) return;
       $("galleryTitle").textContent = entry.title || "参考人脸";
-      $("gallerySub").textContent = `共提取 ${entry.avatars.length} 张多角度参考人脸（点击空白处或按 ESC 关闭）`;
+      $("gallerySub").textContent = `共提取 ${entry.avatars.length} 张多角度参考人脸${entry.folder ? " · 可点击任意满意的正脸「⭐ 设为封面」" : ""}（点击空白处或按 ESC 关闭）`;
       $("galleryGrid").innerHTML = entry.avatars
-        .map((a, idx) => `
+        .map((a, idx) => {
+          const coverBtn = entry.folder
+            ? (idx === 0
+                ? `<span class="tag tag-high" style="display:inline-block;margin-top:6px;">✓ 当前封面</span>`
+                : `<button class="btn btn-sm btn-primary" style="margin-top:6px;width:100%;justify-content:center;" onclick="setFolderCoverUI('${jsStr(entry.folder)}', '${jsStr(a)}', '${key}')">⭐ 设为封面</button>`)
+            : "";
+          return `
           <div class="gallery-item">
             <img src="/avatars/${encodeURIComponent(a)}" />
-            <span>${idx === 0 ? "主参考图" : `参考视角 #${idx + 1}`}</span>
-            <button class="btn btn-sm btn-ghost" style="margin-top:6px;width:100%;justify-content:center;" onclick="copyAvatarImage('${jsStr(a)}')">📋 复制正脸</button>
-          </div>`)
+            <span>${idx === 0 ? "主封面图" : `参考视角 #${idx + 1}`}</span>
+            ${coverBtn}
+            <button class="btn btn-sm btn-ghost" style="margin-top:5px;width:100%;justify-content:center;" onclick="copyAvatarImage('${jsStr(a)}')">📋 复制正脸</button>
+          </div>`;
+        })
         .join("");
       $("galleryModal").classList.add("open");
+    }
+
+    async function setFolderCoverUI(folder, avatar, galleryKey = "") {
+      try {
+        await api("/api/library/set-cover", {
+          method: "POST",
+          body: JSON.stringify({ root_dir: state.rootDir, folder, avatar }),
+        });
+        toast(`已将选中的正脸设为「${folder}」封面头像！`);
+        if (galleryKey && galleryRegistry.has(galleryKey)) {
+          const ent = galleryRegistry.get(galleryKey);
+          ent.avatars = [avatar, ...ent.avatars.filter((x) => x !== avatar)];
+          openGalleryByKey(galleryKey);
+        }
+        await loadLibrary();
+      } catch (e) { toast(e.message, "err"); }
     }
 
     async function copyAvatarImage(avatarFilename) {
@@ -2522,7 +2548,7 @@
 
       $("libGrid").innerHTML = filtered
         .map((f, fIdx) => {
-          const avHtml = renderSingleAvatar(f.avatars, f.folder, "avatar-lg", "未建库");
+          const avHtml = renderSingleAvatar(f.avatars, f.folder, "avatar-lg", "未建库", false, f.folder);
           const isLibSel = state.libSelected.has(f.folder);
 
           const statusTag = f.indexed
@@ -2759,7 +2785,7 @@
       const actor = (state.libraryData || []).find((a) => a.folder === folder);
       const vids = state.browserVideos || [];
       const fmLabel = state.platform.file_manager || "目录";
-      const avHtml = renderSingleAvatar(actor?.avatars || [], folder, "avatar-lg", "无图");
+      const avHtml = renderSingleAvatar(actor?.avatars || [], folder, "avatar-lg", "无图", false, folder);
       const selCount = state.browserSelected.size;
 
       const batchHtml = selCount > 0
@@ -2818,6 +2844,7 @@
               </div>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-sm" onclick="refreshOneRef('${jsStr(folder)}')" title="从该目录的高清视频重新提取 6 个 320px 多角度头像（点左侧头像可任选一张设为封面）">✨ 刷新高清头像</button>
               <button class="btn btn-sm" onclick="browserSelectAll()">✓ 全选 (${vids.length})</button>
               <button class="btn btn-sm" onclick="switchTab('library');startAuditUI('${jsStr(folder)}')">🔎 复核此目录</button>
               <button class="btn btn-sm btn-ghost" onclick="osAction('reveal', '${jsStr(actor?.path || "")}')">📂 ${esc(fmLabel)}</button>
@@ -3630,7 +3657,16 @@
     $("btnRebuildRefs").addEventListener("click", () => {
       if (confirm("确定要重新扫描所有演员文件夹重建人脸特征库吗？")) triggerAnalyze("rebuild_refs");
     });
-    $("btnIndexMissingRefs").addEventListener("click", () => triggerAnalyze("incremental"));
+    $("btnBrowserExtractHd").addEventListener("click", () => {
+      toast("正在从尚未提取高清头像的演员目录视频中抽取 320×320 高清正脸...");
+      triggerAnalyze("index_missing_refs");
+    });
+    $("btnBrowserRebuildHd").addEventListener("click", () => {
+      if (confirm("确定重新为全部演员目录提取 320×320 高清 6 视角头像吗？（显卡加速，随时可暂停）")) {
+        triggerAnalyze("rebuild_refs");
+      }
+    });
+    $("btnIndexMissingRefs").addEventListener("click", () => triggerAnalyze("index_missing_refs"));
     $("btnFindSimilarLib").addEventListener("click", () => loadSimilarFolders(null, false));
     $("btnAllMixedToInbox").addEventListener("click", () => batchSetMixedMode("inbox"));
     $("btnAllMixedToIgnored").addEventListener("click", () => batchSetMixedMode("ignored"));

@@ -121,10 +121,10 @@ def extract_single_frame(args):
         "-ss", f"{ts:.2f}",
         "-i", path,
         "-frames:v", "1",
-        "-vf", "scale='min(960,iw)':-2",
+        "-vf", "scale='min(1280,iw)':-2",
         "-f", "image2pipe",
         "-vcodec", "mjpeg",
-        "-q:v", "3",
+        "-q:v", "2",
         "-",
     ]
     creationflags = subprocess.CREATE_NO_WINDOW if platform.system() == "Windows" else 0
@@ -147,7 +147,7 @@ def sample_video_frames(path: str, n_frames: int, pool: ThreadPoolExecutor):
     return [f for f in frames if f is not None]
 
 
-def crop_face_avatar(img: np.ndarray, bbox, out_path: str, size: int = 168) -> bool:
+def crop_face_avatar(img: np.ndarray, bbox, out_path: str, size: int = 320) -> bool:
     h_img, w_img = img.shape[:2]
     x1, y1, x2, y2 = [float(v) for v in bbox]
     bw = x2 - x1
@@ -163,8 +163,9 @@ def crop_face_avatar(img: np.ndarray, bbox, out_path: str, size: int = 168) -> b
     if nx2 - nx1 < 20 or ny2 - ny1 < 20:
         return False
     crop = img[ny1:ny2, nx1:nx2]
-    resized = cv2.resize(crop, (size, size), interpolation=cv2.INTER_AREA)
-    return imwrite_unicode(out_path, resized, quality=88)
+    interp = cv2.INTER_AREA if crop.shape[0] >= size else cv2.INTER_CUBIC
+    resized = cv2.resize(crop, (size, size), interpolation=interp)
+    return imwrite_unicode(out_path, resized, quality=92)
 
 
 def compute_face_quality(img: np.ndarray, bbox, kps, det_score: float) -> Tuple[float, float, float]:
@@ -346,7 +347,7 @@ def cluster_faces(face_records, sim_thresh: float = 0.45):
 
     for cl in clusters:
         cl["mean_score"] = float(np.mean([r["score"] for r in cl["records"]]))
-        diverse_vecs, diverse_avs = select_diverse_records(cl["records"], cl["centroid"], max_vecs=20, max_avatars=4)
+        diverse_vecs, diverse_avs = select_diverse_records(cl["records"], cl["centroid"], max_vecs=20, max_avatars=6)
         cl["rep_embs"] = np.stack([r["emb"] for r in diverse_vecs], axis=0).astype(np.float32)
         cl["best_records"] = diverse_avs
     return clusters
@@ -556,6 +557,7 @@ class FaceOrganizerEngine:
             "download_fragment_threads": 8,
             "folder_modes_by_root": {},
             "selected_lead_by_video": {},
+            "custom_cover_by_folder": {},
             "mp4_export_dir": "",
         }
         if os.path.isfile(self.config_path):
@@ -691,6 +693,30 @@ class FaceOrganizerEngine:
         else:
             leads[tkey] = cluster_id
         self.save_config({"selected_lead_by_video": leads})
+
+    def set_folder_cover_avatar(self, root_dir: str, folder: str, avatar_filename: str) -> Dict[str, Any]:
+        """Pins a chosen HD avatar as the primary cover photo for a performer folder."""
+        if not avatar_filename or "/" in avatar_filename or "\\" in avatar_filename or ".." in avatar_filename:
+            raise ValueError("非法的头像文件名")
+        av_path = os.path.join(self.avatar_dir, avatar_filename)
+        if not os.path.isfile(av_path):
+            raise FileNotFoundError("头像文件不存在")
+
+        rk = self._ref_key(root_dir, folder)
+        covers = dict(self.config.get("custom_cover_by_folder", {}))
+        covers[rk] = avatar_filename
+        self.save_config({"custom_cover_by_folder": covers})
+
+        rm = self.ref_meta.get(rk)
+        if rm:
+            avs = [a for a in (rm.get("avatars") or []) if a != avatar_filename]
+            avs.insert(0, avatar_filename)
+            rm["avatars"] = avs
+            if rm.get("clusters"):
+                rm["clusters"][0]["avatar"] = avatar_filename
+            self._save_cache(self.ref_meta_path, self.ref_vecs_path, self.ref_meta, self.ref_vecs)
+
+        return {"ok": True, "folder": folder, "avatar": avatar_filename}
 
     def get_folder_role(self, folder: str) -> str:
         _, leaf = split_category_and_name(folder)
@@ -931,7 +957,7 @@ class FaceOrganizerEngine:
         avatars = []
         cluster_meta = []
 
-        max_av_per_cl = 2 if role == "dual" else 4
+        max_av_per_cl = 3 if role == "dual" else 6
         for ci, cl in enumerate(top_clusters):
             ckey = f"ref_{key_hash}_c{ci}"
             rkey = f"ref_{key_hash}_r{ci}"
@@ -1622,7 +1648,31 @@ class FaceOrganizerEngine:
             avatars = existing_avs(rm.get("avatars", []) if rm else [])
             avatar_source = "ref" if avatars else ""
 
-            # Fallback 1: Match Preset Face Bank portrait (e.g. folders auto-created from Preset matches!)
+            # Fallback 1 (HD Priority): Already-scanned video faces inside this folder (much sharper than small preset packs!)
+            if not avatars and vids:
+                collected = []
+                for vname in vids[:18]:
+                    vpath = os.path.join(fpath, vname)
+                    tm = self.tgt_meta.get(self._target_key(vpath))
+                    if not tm:
+                        try:
+                            vsig = self._target_signature(vpath)
+                            tm = tgt_by_sig.get(vsig)
+                        except OSError:
+                            tm = None
+                    if tm:
+                        for av in existing_avs(tm.get("avatars", [])):
+                            if av not in collected:
+                                collected.append(av)
+                            if len(collected) >= 6:
+                                break
+                    if len(collected) >= 6:
+                        break
+                if collected:
+                    avatars = collected
+                    avatar_source = "video"
+
+            # Fallback 2: Match Preset Face Bank portrait only when no video face avatars exist yet
             if not avatars:
                 leaf_low = leaf.strip().lower()
                 pm = preset_by_lower.get(leaf_low)
@@ -1637,29 +1687,11 @@ class FaceOrganizerEngine:
                     if avatars:
                         avatar_source = "preset"
 
-            # Fallback 2: Inherit already-cached face avatars from scanned videos inside this folder
-            if not avatars and vids:
-                collected = []
-                for vname in vids[:15]:
-                    vpath = os.path.join(fpath, vname)
-                    tm = self.tgt_meta.get(self._target_key(vpath))
-                    if not tm:
-                        try:
-                            vsig = self._target_signature(vpath)
-                            tm = tgt_by_sig.get(vsig)
-                        except OSError:
-                            tm = None
-                    if tm:
-                        for av in existing_avs(tm.get("avatars", [])):
-                            if av not in collected:
-                                collected.append(av)
-                            if len(collected) >= 4:
-                                break
-                    if len(collected) >= 4:
-                        break
-                if collected:
-                    avatars = collected
-                    avatar_source = "video"
+            # Honor user's pinned custom cover avatar first if set
+            custom_covers = self.config.get("custom_cover_by_folder", {})
+            pinned = custom_covers.get(rk) if isinstance(custom_covers, dict) else None
+            if pinned and os.path.isfile(os.path.join(self.avatar_dir, pinned)):
+                avatars = [pinned] + [a for a in avatars if a != pinned]
 
             # Detect suspected mixed/non-performer folder
             suspected_mixed = False
@@ -2500,12 +2532,17 @@ class FaceOrganizerEngine:
                 })
                 return
 
-            if mode == "rebuild_refs":
+            if mode in {"rebuild_refs", "index_missing_refs"}:
+                msg = (
+                    f"已重建全部 {len(performer_dirs)} 个演员目录的高清 320px 头像与特征库"
+                    if mode == "rebuild_refs"
+                    else f"已补全所有未建库演员目录的高清 320px 头像与特征库（共 {len(performer_dirs)} 个目录）"
+                )
                 self.job_state.update({
                     "status": "done",
                     "paused": False,
                     "phase": "done",
-                    "message": f"已重建 {len(performer_dirs)} 个演员目录特征库",
+                    "message": msg,
                     "finished_at": time.time(),
                 })
                 return

@@ -164,6 +164,12 @@ class RemuxMp4Request(BaseModel):
     export_dir: Optional[str] = None
 
 
+class SetCoverRequest(BaseModel):
+    root_dir: str
+    folder: str
+    avatar: str
+
+
 class UndoRequest(BaseModel):
     batch_id: str
 
@@ -689,6 +695,14 @@ def update_folder_role(req: RoleUpdateRequest):
         raise HTTPException(status_code=400, detail="role 必须是 female / male / dual")
     engine.set_folder_role(req.root_dir, req.folder, req.role)
     return {"ok": True, "folder": req.folder, "role": req.role}
+
+
+@app.post("/api/library/set-cover")
+def set_folder_cover(req: SetCoverRequest):
+    try:
+        return engine.set_folder_cover_avatar(req.root_dir, req.folder, req.avatar)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.post("/api/library/rename")
