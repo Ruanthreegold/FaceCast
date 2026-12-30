@@ -73,6 +73,37 @@
       font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 99px;
       background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(56,189,248,0.3);
     }
+    .model-pill {
+      font-size: 10.5px; font-weight: 600; padding: 1px 8px; border-radius: 99px;
+      cursor: pointer; border: 1px solid var(--border);
+    }
+    .model-pill.ok { background: var(--green-soft); color: #86efac; border-color: rgba(34,197,94,0.35); }
+    .model-pill.missing { background: var(--amber-soft); color: #fcd34d; border-color: rgba(245,158,11,0.45); }
+    .model-wizard {
+      margin-top: 14px;
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.10), rgba(56, 189, 248, 0.08));
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      display: none;
+    }
+    .model-wizard.visible { display: block; }
+    .model-wizard-grid {
+      margin-top: 12px;
+      display: grid;
+      grid-template-columns: 1fr 1.25fr;
+      gap: 14px;
+    }
+    @media (max-width: 900px) { .model-wizard-grid { grid-template-columns: 1fr; } }
+    .model-pane {
+      background: rgba(11, 15, 23, 0.52);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
     .brand p { font-size: 12px; color: var(--text-dim); }
 
     .tabs {
@@ -474,7 +505,11 @@
       <div class="brand">
         <div class="brand-icon">FC</div>
         <div>
-          <h1>FaceCast 识面 <span class="os-pill" id="osPill">本地版</span></h1>
+          <h1>
+            FaceCast 识面
+            <span class="os-pill" id="osPill">本地版</span>
+            <span class="model-pill" id="modelPill" title="点击查看或管理本地视觉模型状态">检测模型中...</span>
+          </h1>
           <p>纯本地 InsightFace 人脸识别 · 照片建库 · 零预设聚类 · 二级分类 · 智能下载</p>
         </div>
       </div>
@@ -516,6 +551,55 @@
       <button class="btn btn-primary" id="btnAnalyze">⚡ 增量人脸识别</button>
       <button class="btn btn-purple" id="btnFullCluster" title="哪怕没有任何预设演员文件夹，也按人脸自动把所有影片分成人物组">🧩 零预设全量聚类</button>
       <button class="btn" id="btnRebuildRefs" title="重新从所有演员文件夹抽帧更新人脸库">🔄 重建库</button>
+    </section>
+
+    <!-- Model Setup Wizard (auto-shown when buffalo_l is missing) -->
+    <section class="model-wizard" id="modelWizard">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div>
+          <div style="font-size:14.5px;font-weight:700;color:#fde68a;">📦 首次使用：配置本地视觉模型（InsightFace buffalo_l，约 275 MB）</div>
+          <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">配置一次即可永久 100% 离线使用；任选下方「离线导入」或「在线一键下载」：</div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-sm" id="btnRecheckModel">🔄 重新检测</button>
+          <button class="btn btn-sm btn-ghost" onclick="$('modelWizard').classList.remove('visible')">暂时收起</button>
+        </div>
+      </div>
+
+      <div class="model-wizard-grid">
+        <div class="model-pane">
+          <div style="font-size:13px;font-weight:700;">方式 A：离线导入 buffalo_l.zip（最稳，推荐）</div>
+          <div style="font-size:12px;color:var(--text-dim);">
+            从 GitHub Release 下载好 <code>buffalo_l.zip</code> 后，直接拖进下面或点击选择（也可直接放到 <code>FaceCast.exe</code> 同级目录后点「重新检测」）。
+          </div>
+          <div class="dropzone" id="modelDropzone" style="padding:14px;">
+            <input type="file" id="modelZipInput" accept=".zip" style="display:none;" />
+            <div style="font-size:12.5px;font-weight:600;color:#bae6fd;" id="modelDropText">📂 点击选择或拖拽 buffalo_l.zip 到这里</div>
+            <div style="font-size:11px;color:var(--text-muted);margin-top:3px;">自动校验并解压 5 个 .onnx 文件，无需手动建目录</div>
+          </div>
+        </div>
+
+        <div class="model-pane">
+          <div style="font-size:13px;font-weight:700;">方式 B：在线一键下载（支持国内镜像 & 系统代理）</div>
+          <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;">
+            <input id="modelProxyInput" class="text-input" placeholder="本地代理（可选，如 http://127.0.0.1:7897）" />
+            <label style="font-size:12px;color:var(--text-dim);display:inline-flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer;">
+              <input type="checkbox" id="chkModelMirror" checked /> 优先国内加速镜像
+            </label>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <button class="btn btn-primary" id="btnDownloadModel">⬇️ 在线一键下载模型</button>
+            <button class="btn btn-sm btn-danger" id="btnCancelModelDl" style="display:none;">取消下载</button>
+            <span id="modelDlMsg" style="font-size:12px;color:var(--text-dim);flex:1;min-width:160px;"></span>
+          </div>
+          <div class="progress-track" id="modelDlTrack" style="display:none;">
+            <div class="progress-fill" id="modelDlFill"></div>
+          </div>
+          <div style="font-size:11px;color:var(--text-muted);word-break:break-all;">
+            本地存放路径：<code id="modelTargetDir"></code>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- Live Job Progress -->
@@ -730,6 +814,8 @@
       photoFiles: [],
       pollTimer: null,
       dlPollTimer: null,
+      modelPollTimer: null,
+      modelReady: false,
       activeTab: "workspace",
     };
 
@@ -838,9 +924,112 @@
         if (cfg.download_concurrency) $("dlConcurrency").value = String(cfg.download_concurrency);
         if (cfg.download_fragment_threads) $("dlFragThreads").value = String(cfg.download_fragment_threads);
       } catch (e) {}
-      await Promise.all([loadScan(), loadLibrary(), loadHistory(), loadDownloadTasks()]);
+      await Promise.all([loadScan(), loadLibrary(), loadHistory(), loadDownloadTasks(), checkModelStatus(true)]);
       checkJobStatus();
     }
+
+    // ---------------- Model Setup Wizard ----------------
+    async function checkModelStatus(autoShowWizard = false) {
+      try {
+        const st = await api("/api/model/status");
+        state.modelReady = Boolean(st.ready);
+        const pill = $("modelPill");
+        $("modelTargetDir").textContent = st.target_dir || "";
+        if (st.detected_proxy && !$("modelProxyInput").value.trim()) {
+          $("modelProxyInput").value = st.detected_proxy;
+        }
+        if (st.ready) {
+          pill.className = "model-pill ok";
+          pill.textContent = "✓ 视觉模型就绪";
+          $("modelWizard").classList.remove("visible");
+          if (state.modelPollTimer) {
+            clearInterval(state.modelPollTimer);
+            state.modelPollTimer = null;
+          }
+        } else {
+          pill.className = "model-pill missing";
+          pill.textContent = "⚠ 未配置视觉模型";
+          if (autoShowWizard) $("modelWizard").classList.add("visible");
+        }
+
+        const dl = st.download || {};
+        const running = dl.status === "downloading" || dl.status === "extracting";
+        $("btnDownloadModel").disabled = running;
+        $("btnCancelModelDl").style.display = running ? "inline-flex" : "none";
+        $("modelDlTrack").style.display = running || dl.status === "done" ? "block" : "none";
+        $("modelDlFill").style.width = `${Math.min(100, dl.percent || 0)}%`;
+        $("modelDlMsg").textContent = dl.message || "";
+
+        if (running && !state.modelPollTimer) {
+          state.modelPollTimer = setInterval(() => checkModelStatus(false), 800);
+        } else if (!running && state.modelPollTimer) {
+          clearInterval(state.modelPollTimer);
+          state.modelPollTimer = null;
+          if (dl.status === "done") toast("本地视觉模型已就绪，可以开始人脸识别！");
+          else if (dl.status === "error") toast(dl.message || "模型下载失败", "err");
+        }
+      } catch (e) {}
+    }
+
+    $("modelPill").addEventListener("click", () => {
+      $("modelWizard").classList.toggle("visible");
+      checkModelStatus(false);
+    });
+    $("btnRecheckModel").addEventListener("click", async () => {
+      await checkModelStatus(false);
+      toast(state.modelReady ? "已检测到本地视觉模型，可以开始识别！" : "尚未检测到完整模型（需 5 个 .onnx 文件）", state.modelReady ? "ok" : "err");
+    });
+    $("btnDownloadModel").addEventListener("click", async () => {
+      try {
+        await api("/api/model/download", {
+          method: "POST",
+          body: JSON.stringify({
+            proxy: $("modelProxyInput").value.trim(),
+            use_mirror: $("chkModelMirror").checked,
+          }),
+        });
+        toast("已开始下载视觉模型（buffalo_l.zip）...");
+        await checkModelStatus(false);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    });
+    $("btnCancelModelDl").addEventListener("click", async () => {
+      await api("/api/model/cancel", { method: "POST" });
+      toast("正在取消模型下载...");
+    });
+
+    async function uploadModelZip(file) {
+      if (!file || !file.name.toLowerCase().endsWith(".zip")) {
+        toast("请选择 buffalo_l.zip 压缩包文件", "err");
+        return;
+      }
+      const txt = $("modelDropText");
+      txt.textContent = `⏳ 正在导入并解压 ${file.name}（约 275 MB，请稍候几秒）...`;
+      const fd = new FormData();
+      fd.append("file", file);
+      try {
+        const res = await api("/api/model/import", { method: "POST", body: fd });
+        toast(`导入成功！已解压 ${res.extracted} 个模型文件，现在可以开始人脸识别。`);
+        await checkModelStatus(false);
+      } catch (e) {
+        toast(e.message, "err");
+      } finally {
+        txt.textContent = "📂 点击选择或拖拽 buffalo_l.zip 到这里";
+        $("modelZipInput").value = "";
+      }
+    }
+
+    const mdz = $("modelDropzone");
+    mdz.addEventListener("click", () => $("modelZipInput").click());
+    $("modelZipInput").addEventListener("change", (e) => uploadModelZip(e.target.files?.[0]));
+    mdz.addEventListener("dragover", (e) => { e.preventDefault(); mdz.classList.add("dragover"); });
+    mdz.addEventListener("dragleave", () => mdz.classList.remove("dragover"));
+    mdz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      mdz.classList.remove("dragover");
+      uploadModelZip(e.dataTransfer.files?.[0]);
+    });
 
     async function loadScan() {
       state.rootDir = $("rootDirInput").value.trim();

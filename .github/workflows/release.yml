@@ -112,12 +112,11 @@ jobs:
                 或在访达中右键 `FaceCast.app` → 打开即可。
             - **Windows (64位)**：下载 `FaceCast-Windows-x64.zip` → 完整解压后双击文件夹内的 `FaceCast.exe`（自动打开浏览器，关闭黑色状态窗口或点击页面右上角「退出」即可停止服务）。
 
-            ### 视觉模型说明（`buffalo_l.zip`，可选离线包）
-            - 默认**无需手动下载**：首次点击「增量人脸识别」或上传照片时，程序会自动下载 `buffalo_l.zip`（275 MB）到本地并永久离线复用。
-            - 如自动下载较慢或需纯离线部署，可直接从下方资源栏下载 **`buffalo_l.zip`**，解压使 5 个 `.onnx` 文件位于以下目录即可：
-              - **macOS 免安装版**：`~/Library/Application Support/FaceCast/models/models/buffalo_l/`
-              - **Windows 免安装版**：`FaceCast/data/models/models/buffalo_l/`
-              - **源码版**：`FaceCast/data/models/models/buffalo_l/`
+            ### 视觉模型配置（v1.1.0 全新防坑向导，彻底告别 GitHub SSL 报错）
+            打开网页后，如果尚未配置 `buffalo_l` 视觉模型，页面顶部会自动弹出 **模型配置向导**，三种傻瓜方式任选其一：
+            1. **网页拖拽离线导入（最稳，推荐）**：从下方资源栏下载 `buffalo_l.zip`（275 MB），直接拖进网页导入框，自动校验并解压。
+            2. **同目录自动识别解压**：直接把 `buffalo_l.zip` 放到 `FaceCast.exe` / `FaceCast.app` 旁边，打开网页点「重新检测」或直接点「增量人脸识别」，程序会自动解压并修正目录层级。
+            3. **网页一键在线下载**：内置 **国内加速镜像 + 自动探测 Windows/macOS 系统代理 + 实时进度条**，不再出现 InsightFace 裸连 GitHub 报 `SSLEOFError`。
 
             ---
 

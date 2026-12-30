@@ -21,6 +21,7 @@ from file_ops import (
     list_reference_images_in_dir,
     scan_target_videos,
 )
+from model_manager import ModelManager
 
 DEFAULT_MALE_FOLDERS = set()
 DEFAULT_DUAL_FOLDERS = set()
@@ -332,9 +333,10 @@ def select_onnx_providers() -> List[str]:
 
 
 class FaceOrganizerEngine:
-    def __init__(self, data_dir: str):
+    def __init__(self, data_dir: str, app_dir: Optional[str] = None):
         self.data_dir = data_dir
-        self.model_root = os.path.join(data_dir, "models")
+        self.model_manager = ModelManager(data_dir, app_dir=app_dir)
+        self.model_root = self.model_manager.model_root
         self.cache_dir = os.path.join(data_dir, "cache")
         self.avatar_dir = os.path.join(self.cache_dir, "avatars")
         self.config_path = os.path.join(data_dir, "config.json")
@@ -437,6 +439,13 @@ class FaceOrganizerEngine:
     def _get_model(self):
         with self._model_lock:
             if self._model is None:
+                # Auto-discover/repair local buffalo_l.zip or misplaced folder before loading
+                self.model_manager.auto_discover_and_repair()
+                if not self.model_manager.is_ready():
+                    raise RuntimeError(
+                        "尚未检测到本地视觉模型 buffalo_l。请在页面顶部点击「在线一键下载（支持代理/国内镜像）」"
+                        "或「导入本地 buffalo_l.zip」（也可直接把 buffalo_l.zip 放到程序同级目录后重试）。"
+                    )
                 from insightface.app import FaceAnalysis
                 providers = select_onnx_providers()
                 app = FaceAnalysis(

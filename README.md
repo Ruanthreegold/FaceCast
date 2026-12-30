@@ -136,20 +136,11 @@ python backend/server.py
 
 ### 模型下载说明（为什么没打包进仓库？）
 
-为了保持 Git 仓库轻量（GitHub 限制单文件 100 MB 且大文件会拖慢克隆），约 **280 MB** 的 `buffalo_l` 视觉模型未直接放进代码仓库，提供两种获取方式：
+为了保持 Git 仓库轻量与程序更新快捷（每次升级程序无需重复下载模型），约 **275 MB** 的 `buffalo_l` 视觉模型未直接塞进安装包，**v1.1.0 内置了可视化模型引导向导**，三种方式任选：
 
-1. **自动下载（默认，推荐）**：首次在界面点击 **「⚡ 增量人脸识别」** 或上传照片建库时，程序会自动从 InsightFace 官方 Release 下载 `buffalo_l.zip` 并解压到 `data/models/models/buffalo_l/`，之后永久离线复用。
-2. **手动下载（网络较慢或纯离线环境）**：
-   - 从官方地址下载：[buffalo_l.zip (InsightFace Model Zoo)](https://github.com/deepinsight/insightface/releases/download/model-zoo/buffalo_l.zip)
-   - 解压后放入以下目录即可（确保 `.onnx` 文件直接在该文件夹内）：
-     ```text
-     FaceCast/data/models/models/buffalo_l/
-     ├── 1k3d68.onnx
-     ├── 2d106det.onnx
-     ├── det_10g.onnx
-     ├── genderage.onnx
-     └── w600k_r50.onnx
-     ```
+1. **网页一键在线下载（支持国内加速镜像 & 自动探测系统代理）**：首次打开界面顶部会自动弹出引导卡片，点击 **「⬇️ 在线一键下载模型」** 即可（带实时进度条，自动避开裸连 GitHub 报错）。
+2. **网页拖拽离线导入（最稳，推荐）**：从 [Releases 页面](https://github.com/Ruanthreegold/FaceCast/releases) 下载 `buffalo_l.zip`，直接拖入界面顶部的导入框即可自动校验并解压。
+3. **同目录自动识别解压**：直接把 `buffalo_l.zip` 放到 `FaceCast.exe` / `FaceCast.app` 旁边，打开网页点「重新检测」或直接点人脸识别，程序会自动帮你解压到正确路径（就算手动解压多套了一层目录也会自动修复）。
 
 ---
 

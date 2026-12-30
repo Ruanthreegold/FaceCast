@@ -63,7 +63,7 @@ from file_ops import (
     save_reference_photo_bytes,
 )
 
-engine = FaceOrganizerEngine(DATA_DIR)
+engine = FaceOrganizerEngine(DATA_DIR, app_dir=BASE_APP_DIR)
 dl_manager = DownloadManager(
     get_aliases_fn=lambda: engine.config.get("aliases", {}),
     get_concurrency_fn=lambda: engine.config.get("download_concurrency", 3),
@@ -158,6 +158,12 @@ class DownloadEnqueueRequest(BaseModel):
 
 class PickDirRequest(BaseModel):
     initial_dir: Optional[str] = None
+
+
+class ModelDownloadRequest(BaseModel):
+    proxy: str = ""
+    use_mirror: bool = True
+    custom_url: str = ""
 
 
 class TaskIdRequest(BaseModel):
@@ -450,6 +456,62 @@ def os_pick_dir(req: PickDirRequest):
         return {"path": chosen, "cancelled": not bool(chosen)}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/model/status")
+def model_status():
+    return engine.model_manager.get_status()
+
+
+@app.post("/api/model/download")
+def model_download(req: ModelDownloadRequest):
+    if req.proxy.strip():
+        engine.save_config({"download_proxy": req.proxy.strip()})
+    started = engine.model_manager.start_download(
+        proxy=req.proxy,
+        use_mirror=req.use_mirror,
+        custom_url=req.custom_url,
+    )
+    if not started:
+        raise HTTPException(status_code=409, detail="模型正在下载中，请稍候")
+    return {"started": True, "status": engine.model_manager.get_status()}
+
+
+@app.post("/api/model/cancel")
+def model_cancel():
+    engine.model_manager.cancel_download()
+    return {"ok": True}
+
+
+@app.post("/api/model/import")
+async def model_import(file: UploadFile = File(...)):
+    """Stream-uploads a user-provided buffalo_l.zip and extracts the 5 required ONNX files."""
+    fname = (file.filename or "").lower()
+    if not fname.endswith(".zip"):
+        raise HTTPException(status_code=400, detail="请上传 buffalo_l.zip 压缩包文件")
+    tmp_zip = os.path.join(engine.model_manager.model_root, f"import_{os.getpid()}.zip.tmp")
+    try:
+        os.makedirs(engine.model_manager.model_root, exist_ok=True)
+        with open(tmp_zip, "wb") as fp:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                fp.write(chunk)
+        count = engine.model_manager.extract_zip_to_target(tmp_zip)
+        return {
+            "ok": True,
+            "extracted": count,
+            "status": engine.model_manager.get_status(),
+        }
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"导入失败: {e}")
+    finally:
+        try:
+            if os.path.exists(tmp_zip):
+                os.remove(tmp_zip)
+        except OSError:
+            pass
 
 
 @app.post("/api/system/shutdown")

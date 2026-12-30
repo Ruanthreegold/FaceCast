@@ -38,7 +38,7 @@ def main():
         "--collect-submodules", "yt_dlp",
         "--hidden-import", "cv2",
         "--hidden-import", "PIL",
-        "--hidden-import", "scipy.special._cdflib",
+        "--hidden-import", "requests",
         "--hidden-import", "skimage.transform",
     ]
 
