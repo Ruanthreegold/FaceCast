@@ -6,6 +6,7 @@ import signal
 import zipfile
 import mimetypes
 import platform
+import subprocess
 import threading
 from typing import List, Optional, Dict
 
@@ -53,7 +54,7 @@ os.makedirs(DATA_DIR, exist_ok=True)
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 
 from face_engine import FaceOrganizerEngine, decode_zip_filename
-from dedup_engine import VideoDedupEngine
+from dedup_engine import VideoDedupEngine, probe_video_meta
 from downloader import DownloadManager, probe_video_url
 from file_ops import (
     IMAGE_EXTS,
@@ -70,6 +71,7 @@ from file_ops import (
     save_reference_photo_bytes,
     trash_video_files,
     rename_video_file,
+    remux_to_mp4_copy,
     get_parent_dir,
     find_companions,
     split_category_and_name,
@@ -102,6 +104,7 @@ class ConfigUpdate(BaseModel):
     download_cookies_browser: Optional[str] = None
     download_concurrency: Optional[int] = None
     download_fragment_threads: Optional[int] = None
+    mp4_export_dir: Optional[str] = None
 
 
 class AnalyzeRequest(BaseModel):
@@ -153,6 +156,12 @@ class RenameVideoRequest(BaseModel):
 
 class DedupStartRequest(BaseModel):
     root_dir: str
+
+
+class RemuxMp4Request(BaseModel):
+    root_dir: str
+    path: str
+    export_dir: Optional[str] = None
 
 
 class UndoRequest(BaseModel):
@@ -273,10 +282,102 @@ def _assert_safe_video_path(path: str) -> str:
     return norm
 
 
-@app.get("/api/video/stream")
-def stream_video(request: Request, path: str = Query(...)):
-    """Local HTTP 206 Range streaming endpoint for smooth HTML5 video playback & instant seeking."""
+REMUX_STREAM_EXTS = {".ts", ".m2ts", ".mts", ".mkv", ".flv", ".avi", ".wmv"}
+
+
+@app.get("/api/video/meta")
+def get_video_meta(path: str = Query(...)):
+    """Returns duration/resolution and whether browser playback needs zero-disk in-memory remux."""
     real_path = _assert_safe_video_path(path)
+    ext = os.path.splitext(real_path)[1].lower()
+    meta = probe_video_meta(real_path)
+    return {
+        **meta,
+        "ext": ext,
+        "needs_remux": ext in REMUX_STREAM_EXTS,
+        "size_mb": round(os.path.getsize(real_path) / (1024 * 1024), 1),
+    }
+
+
+@app.post("/api/video/remux-mp4")
+def api_remux_mp4(req: RemuxMp4Request):
+    """Creates a lossless MP4 copy in <export_dir or root_dir/_MP4副本>/<rel_dir>/ while keeping original file intact."""
+    try:
+        export_root = (req.export_dir if req.export_dir is not None else engine.config.get("mp4_export_dir", "")) or ""
+        return remux_to_mp4_copy(req.root_dir, req.path, export_root=export_root)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/video/stream")
+def stream_video(
+    request: Request,
+    path: str = Query(...),
+    remux: bool = Query(default=False),
+    start: float = Query(default=0.0),
+):
+    """
+    Local video streaming endpoint:
+      - Native browser formats (.mp4/.webm/.mov): HTTP 206 Range streaming (instant seeking).
+      - Non-native containers (.ts/.mkv/.flv/.avi/.wmv or remux=1): ZERO-DISK-CACHE in-memory lossless
+        remux pipe via ffmpeg (-c:v copy -c:a aac -> fragmented MP4) with ?start=<sec> seek support!
+    """
+    real_path = _assert_safe_video_path(path)
+    ext = os.path.splitext(real_path)[1].lower()
+
+    if remux or ext in REMUX_STREAM_EXTS:
+        start_sec = max(0.0, float(start or 0.0))
+        cmd = ["ffmpeg", "-nostdin", "-v", "error"]
+        if start_sec > 0.5:
+            cmd.extend(["-ss", f"{start_sec:.2f}"])
+        cmd.extend([
+            "-i", real_path,
+            "-map", "0:v:0", "-map", "0:a:0?",
+            "-c:v", "copy",
+            "-c:a", "aac", "-b:a", "192k", "-ac", "2",
+            "-f", "mp4",
+            "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+            "pipe:1",
+        ])
+        creationflags = subprocess.CREATE_NO_WINDOW if platform.system() == "Windows" else 0
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=256 * 1024,
+            creationflags=creationflags,
+        )
+
+        def iter_remux():
+            try:
+                assert proc.stdout is not None
+                while True:
+                    chunk = proc.stdout.read(256 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=2)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                try:
+                    if proc.stdout:
+                        proc.stdout.close()
+                except Exception:
+                    pass
+
+        return StreamingResponse(
+            iter_remux(),
+            status_code=200,
+            media_type="video/mp4",
+            headers={"Cache-Control": "no-store"},
+        )
+
     file_size = os.path.getsize(real_path)
     mime_type, _ = mimetypes.guess_type(real_path)
     if not mime_type:

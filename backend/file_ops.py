@@ -50,7 +50,7 @@ def is_unclassified_dir(dirname: str) -> bool:
 
 
 def is_quarantine_dir(dirname: str) -> bool:
-    return dirname in {"_重复待删", "_duplicates_trash"}
+    return dirname in {"_重复待删", "_duplicates_trash", "_MP4副本"}
 
 
 def normalize_rel_folder(folder: str) -> str:
@@ -188,7 +188,7 @@ def list_subfolders(
             try:
                 child_dirs = sorted([
                     c for c in os.listdir(full)
-                    if not c.startswith(".") and os.path.isdir(os.path.join(full, c))
+                    if not c.startswith(".") and not is_quarantine_dir(c) and os.path.isdir(os.path.join(full, c))
                 ])
             except OSError:
                 child_dirs = []
@@ -846,6 +846,102 @@ def rename_video_file(root_dir: str, src_path: str, new_filename: str) -> Dict[s
     dst_path = os.path.join(parent, clean_new)
     if os.path.realpath(dst_path) == src_real:
         return {"old_path": src_path, "new_path": dst_path, "filename": clean_new}
+
+
+def remux_to_mp4_copy(
+    root_dir: str,
+    src_path: str,
+    export_root: str = "",
+) -> Dict[str, Any]:
+    """
+    Losslessly remuxes a non-MP4 video (e.g. .ts / .mkv / .flv) into a standard .mp4 copy
+    WITHOUT modifying or deleting the original source file.
+    Mirrors the original relative performer/category folder structure under:
+      - export_root (if user configured one), OR
+      - <root_dir>/_MP4副本/ (default, automatically ignored by library/dedup scans).
+    """
+    if not os.path.isdir(root_dir):
+        raise ValueError(f"根目录不存在: {root_dir}")
+    if not os.path.isfile(src_path):
+        raise FileNotFoundError(f"源文件不存在: {src_path}")
+
+    root_real = os.path.realpath(root_dir)
+    src_real = os.path.realpath(src_path)
+    if not src_real.startswith(root_real + os.sep):
+        raise ValueError("安全限制：源文件不在当前根目录内")
+
+    rel_parent = os.path.relpath(os.path.dirname(src_real), root_real)
+    if rel_parent == ".":
+        rel_parent = ""
+
+    out_base = os.path.normpath(export_root.strip()) if (export_root and export_root.strip()) else os.path.join(root_dir, "_MP4副本")
+    dst_dir = os.path.join(out_base, rel_parent) if rel_parent else out_base
+    os.makedirs(dst_dir, exist_ok=True)
+
+    stem, _ = os.path.splitext(os.path.basename(src_path))
+    dst_path = os.path.join(dst_dir, f"{stem}.mp4")
+
+    if os.path.isfile(dst_path) and os.path.getsize(dst_path) > 1024:
+        return {
+            "ok": True,
+            "already_exists": True,
+            "original_path": src_path,
+            "mp4_path": dst_path,
+            "size_mb": round(os.path.getsize(dst_path) / (1024 * 1024), 1),
+            "audio_reencoded": False,
+        }
+
+    tmp_path = os.path.join(dst_dir, f".{stem}.{uuid.uuid4().hex[:6]}.tmp.mp4")
+    creationflags = subprocess.CREATE_NO_WINDOW if platform.system() == "Windows" else 0
+
+    # Attempt 1: 100% pure lossless video + audio copy
+    cmd_copy = [
+        "ffmpeg", "-y", "-nostdin", "-v", "error",
+        "-i", src_path,
+        "-map", "0:v:0", "-map", "0:a:0?",
+        "-c:v", "copy", "-c:a", "copy",
+        "-movflags", "+faststart",
+        tmp_path,
+    ]
+    audio_reencoded = False
+    try:
+        r = subprocess.run(cmd_copy, capture_output=True, text=True, timeout=300, creationflags=creationflags)
+        if r.returncode != 0 or not os.path.isfile(tmp_path) or os.path.getsize(tmp_path) < 1024:
+            # Attempt 2: Lossless video copy + AAC audio (for AC3/PCM/incompatible audio tracks in MKV/TS)
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            cmd_aac = [
+                "ffmpeg", "-y", "-nostdin", "-v", "error",
+                "-i", src_path,
+                "-map", "0:v:0", "-map", "0:a:0?",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                "-movflags", "+faststart",
+                tmp_path,
+            ]
+            r2 = subprocess.run(cmd_aac, capture_output=True, text=True, timeout=600, creationflags=creationflags)
+            if r2.returncode != 0 or not os.path.isfile(tmp_path) or os.path.getsize(tmp_path) < 1024:
+                err_msg = (r2.stderr or r.stderr or "ffmpeg 封装失败").strip()
+                raise RuntimeError(f"无损转 MP4 失败: {err_msg[:260]}")
+            audio_reencoded = True
+
+        os.replace(tmp_path, dst_path)
+        return {
+            "ok": True,
+            "already_exists": False,
+            "original_path": src_path,
+            "mp4_path": dst_path,
+            "size_mb": round(os.path.getsize(dst_path) / (1024 * 1024), 1),
+            "audio_reencoded": audio_reencoded,
+        }
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
     if os.path.exists(dst_path):
         raise FileExistsError(f"目标文件名已存在: {clean_new}")
 
@@ -858,3 +954,99 @@ def rename_video_file(root_dir: str, src_path: str, new_filename: str) -> Dict[s
             shutil.move(c_src, c_dst)
 
     return {"old_path": src_path, "new_path": dst_path, "filename": clean_new}
+
+
+def remux_to_mp4_copy(
+    root_dir: str,
+    src_path: str,
+    export_root: str = "",
+) -> Dict[str, Any]:
+    """
+    Losslessly remuxes a non-MP4 video (e.g. .ts / .mkv / .flv) into a standard .mp4 copy
+    WITHOUT modifying or deleting the original source file.
+    Mirrors the original relative performer/category folder structure under:
+      - export_root (if user configured one), OR
+      - <root_dir>/_MP4副本/ (default, automatically ignored by library/dedup scans).
+    """
+    if not os.path.isdir(root_dir):
+        raise ValueError(f"根目录不存在: {root_dir}")
+    if not os.path.isfile(src_path):
+        raise FileNotFoundError(f"源文件不存在: {src_path}")
+
+    root_real = os.path.realpath(root_dir)
+    src_real = os.path.realpath(src_path)
+    if not src_real.startswith(root_real + os.sep):
+        raise ValueError("安全限制：源文件不在当前根目录内")
+
+    rel_parent = os.path.relpath(os.path.dirname(src_real), root_real)
+    if rel_parent == ".":
+        rel_parent = ""
+
+    out_base = os.path.normpath(export_root.strip()) if (export_root and export_root.strip()) else os.path.join(root_dir, "_MP4副本")
+    dst_dir = os.path.join(out_base, rel_parent) if rel_parent else out_base
+    os.makedirs(dst_dir, exist_ok=True)
+
+    stem, _ = os.path.splitext(os.path.basename(src_path))
+    dst_path = os.path.join(dst_dir, f"{stem}.mp4")
+
+    if os.path.isfile(dst_path) and os.path.getsize(dst_path) > 1024:
+        return {
+            "ok": True,
+            "already_exists": True,
+            "original_path": src_path,
+            "mp4_path": dst_path,
+            "size_mb": round(os.path.getsize(dst_path) / (1024 * 1024), 1),
+            "audio_reencoded": False,
+        }
+
+    tmp_path = os.path.join(dst_dir, f".{stem}.{uuid.uuid4().hex[:6]}.tmp.mp4")
+    creationflags = subprocess.CREATE_NO_WINDOW if platform.system() == "Windows" else 0
+
+    # Attempt 1: 100% pure lossless video + audio copy
+    cmd_copy = [
+        "ffmpeg", "-y", "-nostdin", "-v", "error",
+        "-i", src_path,
+        "-map", "0:v:0", "-map", "0:a:0?",
+        "-c:v", "copy", "-c:a", "copy",
+        "-movflags", "+faststart",
+        tmp_path,
+    ]
+    audio_reencoded = False
+    try:
+        r = subprocess.run(cmd_copy, capture_output=True, text=True, timeout=300, creationflags=creationflags)
+        if r.returncode != 0 or not os.path.isfile(tmp_path) or os.path.getsize(tmp_path) < 1024:
+            # Attempt 2: Lossless video copy + AAC audio (for AC3/PCM/incompatible audio tracks in MKV/TS)
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            cmd_aac = [
+                "ffmpeg", "-y", "-nostdin", "-v", "error",
+                "-i", src_path,
+                "-map", "0:v:0", "-map", "0:a:0?",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                "-movflags", "+faststart",
+                tmp_path,
+            ]
+            r2 = subprocess.run(cmd_aac, capture_output=True, text=True, timeout=600, creationflags=creationflags)
+            if r2.returncode != 0 or not os.path.isfile(tmp_path) or os.path.getsize(tmp_path) < 1024:
+                err_msg = (r2.stderr or r.stderr or "ffmpeg 封装失败").strip()
+                raise RuntimeError(f"无损转 MP4 失败: {err_msg[:260]}")
+            audio_reencoded = True
+
+        os.replace(tmp_path, dst_path)
+        return {
+            "ok": True,
+            "already_exists": False,
+            "original_path": src_path,
+            "mp4_path": dst_path,
+            "size_mb": round(os.path.getsize(dst_path) / (1024 * 1024), 1),
+            "audio_reencoded": audio_reencoded,
+        }
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass

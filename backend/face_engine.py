@@ -556,6 +556,7 @@ class FaceOrganizerEngine:
             "download_fragment_threads": 8,
             "folder_modes_by_root": {},
             "selected_lead_by_video": {},
+            "mp4_export_dir": "",
         }
         if os.path.isfile(self.config_path):
             try:
