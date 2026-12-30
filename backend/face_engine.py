@@ -448,9 +448,12 @@ class FaceOrganizerEngine:
                     )
                 from insightface.app import FaceAnalysis
                 providers = select_onnx_providers()
+                # Only load the 3 modules we actually use (detection + ArcFace recognition + genderage).
+                # Skips 1k3d68/2d106det landmarks: ~40% faster, lower RAM, and avoids PyInstaller meanshape_68.pkl lookup bug.
                 app = FaceAnalysis(
                     name="buffalo_l",
                     root=self.model_root,
+                    allowed_modules=["detection", "recognition", "genderage"],
                     providers=providers,
                 )
                 app.prepare(ctx_id=0, det_size=(640, 640))
@@ -1522,6 +1525,8 @@ class FaceOrganizerEngine:
                 "finished_at": time.time(),
             })
         except Exception as e:
+            import traceback
+            traceback.print_exc()
             self.job_state.update({
                 "status": "error",
                 "error": str(e),

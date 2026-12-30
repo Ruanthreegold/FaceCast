@@ -50,6 +50,15 @@ def main():
     else:
         cmd.append("--console")
 
+    # Also copy insightface/data/objects -> <MEIPASS>/objects (insightface expects sys._MEIPASS/objects when frozen)
+    try:
+        import insightface
+        ins_objects = os.path.join(os.path.dirname(insightface.__file__), "data", "objects")
+        if os.path.isdir(ins_objects):
+            cmd.extend(["--add-data", f"{ins_objects}{sep}objects"])
+    except Exception:
+        pass
+
     # Include bundled ffmpeg / ffprobe if present in ./bin
     if os.path.isdir(BIN_DIR):
         for fname in os.listdir(BIN_DIR):
