@@ -1563,8 +1563,50 @@ class FaceOrganizerEngine:
             "items": evaluated,
         }
 
+    def migrate_moved_targets(self, operations: List[Dict[str, Any]]):
+        """Re-keys cached target face entries when videos are moved so avatars & audit caches stay intact."""
+        if not operations:
+            return
+        changed_tgt = False
+        leads = dict(self.config.get("selected_lead_by_video", {}))
+        changed_leads = False
+        for op in operations:
+            src = op.get("src")
+            dst = op.get("dst")
+            if not src or not dst:
+                continue
+            old_k = self._target_key(src)
+            new_k = self._target_key(dst)
+            if old_k != new_k and old_k in self.tgt_meta:
+                entry = self.tgt_meta.pop(old_k)
+                entry["path"] = dst
+                entry["filename"] = os.path.basename(dst)
+                self.tgt_meta[new_k] = entry
+                changed_tgt = True
+            if old_k != new_k and old_k in leads:
+                leads[new_k] = leads.pop(old_k)
+                changed_leads = True
+        if changed_tgt:
+            self._save_cache(self.tgt_meta_path, self.tgt_vecs_path, self.tgt_meta, self.tgt_vecs)
+        if changed_leads:
+            self.save_config({"selected_lead_by_video": leads})
+
     def get_library_overview(self, root_dir: str) -> Dict[str, Any]:
         folders = self.get_subfolders_for_root(root_dir)
+
+        # Build fast fallback lookups so folders created from Presets or Clusters show HD avatars immediately!
+        preset_by_lower: Dict[str, Dict[str, Any]] = {
+            pname.strip().lower(): pm for pname, pm in self.preset_meta.items() if pname.strip()
+        }
+        tgt_by_sig: Dict[str, Dict[str, Any]] = {}
+        for tm in self.tgt_meta.values():
+            tsig = tm.get("sig")
+            if tsig and tm.get("avatars"):
+                tgt_by_sig[tsig] = tm
+
+        def existing_avs(av_list: List[str]) -> List[str]:
+            return [a for a in (av_list or []) if a and os.path.isfile(os.path.join(self.avatar_dir, a))]
+
         out = []
         for folder in folders["performer_dirs"]:
             fpath = folder_to_abs(root_dir, folder)
@@ -1577,7 +1619,47 @@ class FaceOrganizerEngine:
             sig = self._folder_signature(fpath, role)
             indexed = bool(rm and rm.get("sig") == sig and rm.get("clusters"))
             stale = bool(rm and rm.get("sig") != sig)
-            avatars = rm.get("avatars", []) if rm else []
+            avatars = existing_avs(rm.get("avatars", []) if rm else [])
+            avatar_source = "ref" if avatars else ""
+
+            # Fallback 1: Match Preset Face Bank portrait (e.g. folders auto-created from Preset matches!)
+            if not avatars:
+                leaf_low = leaf.strip().lower()
+                pm = preset_by_lower.get(leaf_low)
+                if not pm and len(leaf_low) >= 4:
+                    for p_low, cand_pm in preset_by_lower.items():
+                        if len(p_low) >= 4 and (p_low in leaf_low or leaf_low in p_low):
+                            pm = cand_pm
+                            break
+                if pm:
+                    p_avs = pm.get("avatars") or ([pm.get("avatar")] if pm.get("avatar") else [])
+                    avatars = existing_avs(p_avs)
+                    if avatars:
+                        avatar_source = "preset"
+
+            # Fallback 2: Inherit already-cached face avatars from scanned videos inside this folder
+            if not avatars and vids:
+                collected = []
+                for vname in vids[:15]:
+                    vpath = os.path.join(fpath, vname)
+                    tm = self.tgt_meta.get(self._target_key(vpath))
+                    if not tm:
+                        try:
+                            vsig = self._target_signature(vpath)
+                            tm = tgt_by_sig.get(vsig)
+                        except OSError:
+                            tm = None
+                    if tm:
+                        for av in existing_avs(tm.get("avatars", [])):
+                            if av not in collected:
+                                collected.append(av)
+                            if len(collected) >= 4:
+                                break
+                    if len(collected) >= 4:
+                        break
+                if collected:
+                    avatars = collected
+                    avatar_source = "video"
 
             # Detect suspected mixed/non-performer folder
             suspected_mixed = False
@@ -1603,6 +1685,7 @@ class FaceOrganizerEngine:
                 "stale": stale,
                 "total_faces": rm.get("total_faces", 0) if rm else 0,
                 "avatars": avatars,
+                "avatar_source": avatar_source,
                 "updated_at": rm.get("updated_at") if rm else None,
                 "suspected_mixed": suspected_mixed,
                 "mixed_reason": mixed_reason,

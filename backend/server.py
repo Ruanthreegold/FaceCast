@@ -274,10 +274,15 @@ def _assert_safe_video_path(path: str) -> str:
     _, ext = os.path.splitext(norm)
     if ext.lower() not in VIDEO_EXTS:
         raise HTTPException(status_code=403, detail="不支持的文件类型")
-    # Containment check against configured root_dir or recent_dirs
+    # Containment check against configured root_dir or recent_dirs (Windows drive-root & case safe)
     allowed_roots = [engine.config.get("root_dir", "")] + list(engine.config.get("recent_dirs", []))
-    allowed_reals = [os.path.realpath(r) for r in allowed_roots if r and os.path.isdir(r)]
-    if allowed_reals and not any(norm.startswith(r + os.sep) for r in allowed_reals):
+    norm_cmp = os.path.normcase(norm)
+    allowed_prefixes = []
+    for r in allowed_roots:
+        if r and os.path.isdir(r):
+            rr = os.path.normcase(os.path.realpath(r))
+            allowed_prefixes.append(rr if rr.endswith(os.sep) else rr + os.sep)
+    if allowed_prefixes and not any(norm_cmp.startswith(p) for p in allowed_prefixes):
         raise HTTPException(status_code=403, detail="安全限制：视频不在已加载片库目录内")
     return norm
 
@@ -723,7 +728,10 @@ def merge_folders(req: MergeRequest):
 def batch_move(req: BatchMoveRequest):
     try:
         items = [{"src": it.src, "target_folder": it.target_folder} for it in req.items]
-        return execute_batch_move(req.root_dir, items, HISTORY_PATH, conflict_policy=req.conflict_policy)
+        res = execute_batch_move(req.root_dir, items, HISTORY_PATH, conflict_policy=req.conflict_policy)
+        if res.get("batch") and res["batch"].get("operations"):
+            engine.migrate_moved_targets(res["batch"]["operations"])
+        return res
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 

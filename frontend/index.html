@@ -1501,10 +1501,12 @@
       vid.ontimeupdate = null;
       vid.onerror = () => { $("playerCodecHint").style.display = "block"; };
 
-      let meta = { needs_remux: false, duration: 0, ext: "" };
+      let meta = { needs_remux: /\.(ts|m2ts|mts|mkv|flv|avi|wmv)$/i.test(path), duration: 0, ext: "" };
       try {
         meta = await api(`/api/video/meta?path=${encodeURIComponent(path)}`);
-      } catch (e) {}
+      } catch (e) {
+        toast(`读取视频信息提示: ${e.message}`, "err");
+      }
 
       state.playerRemuxMode = Boolean(meta.needs_remux);
       state.playerDuration = Number(meta.duration || 0);
@@ -1867,7 +1869,8 @@
                 <div class="cluster-member-row">
                   <span class="cluster-member-name" title="${esc(m.filename)}">• ${esc(m.filename)}</span>
                   <div style="display:flex;gap:4px;flex-shrink:0;">
-                    <button class="btn btn-sm btn-ghost" onclick="osAction('open', '${jsStr(m.path)}')">播放</button>
+                    <button class="btn btn-sm btn-ghost" onclick="openPlayer('${jsStr(m.path)}', '${jsStr(m.filename)}')">▶ 播放</button>
+                    <button class="btn btn-sm btn-ghost" onclick="osAction('open', '${jsStr(m.path)}')" title="用系统默认播放器打开">外部</button>
                     <button class="btn btn-sm btn-ghost" onclick="osAction('reveal', '${jsStr(m.path)}')">${esc(fmLabel)}</button>
                   </div>
                 </div>`
@@ -3143,7 +3146,8 @@
                 <div style="display:flex;gap:6px;flex-shrink:0;">
                   ${isRunning ? `<button class="btn btn-sm btn-danger" onclick="cancelDownload('${t.id}')">取消</button>` : ""}
                   ${t.status === "done" && t.output_path ? `
-                    <button class="btn btn-sm btn-ghost" onclick="osAction('open', '${jsStr(t.output_path)}')">▶ 播放</button>
+                    <button class="btn btn-sm btn-ghost" onclick="openPlayer('${jsStr(t.output_path)}', '${jsStr(t.title || "")}')">▶ 播放</button>
+                    <button class="btn btn-sm btn-ghost" onclick="osAction('open', '${jsStr(t.output_path)}')" title="用系统默认播放器打开">外部</button>
                     <button class="btn btn-sm btn-ghost" onclick="osAction('reveal', '${jsStr(t.output_path)}')">📂 ${esc(fmLabel)}</button>
                   ` : ""}
                 </div>
