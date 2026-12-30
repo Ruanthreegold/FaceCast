@@ -44,7 +44,7 @@
 | 组成模块 | 具体技术 / 模型 | 体积说明 |
 | --- | --- | --- |
 | **项目源码** | Python (FastAPI) + 纯原生 HTML/CSS/JS（共 11 个文件） | **约 140 KB**（极度轻量，已有 Python 直接跑） |
-| **免安装绿色包（Release）** | 内置 Python 3.11 运行时 + 依赖 + 静态 FFmpeg/FFprobe（不含模型） | macOS **~140 MB** / Windows **~160 MB**（解压双击弹浏览器，不与本机 Python 冲突） |
+| **免安装绿色包（Release）** | 内置 Python 3.11 + 静态 FFmpeg/FFprobe；**Windows 版内置 DirectML 全系显卡加速**（支持 N 卡 / A 卡 / Intel 核显，免装 CUDA） | macOS **~143 MB** / Windows **~215 MB**（解压双击弹浏览器，不与本机 Python 冲突） |
 | **本地视觉模型** | **InsightFace `buffalo_l`（ONNX）**：<br>• `det_10g` (RetinaFace 人脸检测)<br>• `w600k_r50` (ArcFace ResNet50 512 维特征提取)<br>• `genderage` (性别过滤，自动避开异性配角干扰) | 下载包 **~280 MB**（解压约 **325 MB**，首次自动下载，后续升级软件无需重下）<br>支持 CPU / NVIDIA CUDA / DirectML 本地推理 |
 | **本地特征缓存** | 特征向量（`.npz`）+ `168×168` 裁剪头像（`.jpg`） | 几十位人物仅占 **几 MB**，永久增量复用 |
 

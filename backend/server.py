@@ -198,6 +198,7 @@ def get_config():
     return {
         **engine.config,
         "platform": get_platform_info(),
+        "compute_device": engine.get_compute_device_info(),
     }
 
 
@@ -209,6 +210,7 @@ def update_config(req: ConfigUpdate):
     return {
         **engine.save_config(updates),
         "platform": get_platform_info(),
+        "compute_device": engine.get_compute_device_info(),
     }
 
 
@@ -245,7 +247,22 @@ def start_analyze(req: AnalyzeRequest):
 
 @app.get("/api/jobs/status")
 def get_job_status():
-    return engine.job_state
+    return {
+        **engine.job_state,
+        "compute_device": engine.get_compute_device_info(),
+    }
+
+
+@app.post("/api/jobs/pause")
+def pause_job():
+    ok = engine.pause_job()
+    return {"ok": ok, "paused": engine.job_state.get("paused", False)}
+
+
+@app.post("/api/jobs/resume")
+def resume_job():
+    ok = engine.resume_job()
+    return {"ok": ok, "paused": engine.job_state.get("paused", False)}
 
 
 @app.post("/api/jobs/cancel")

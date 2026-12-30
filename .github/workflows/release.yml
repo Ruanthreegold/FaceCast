@@ -56,10 +56,14 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install dependencies
+      - name: Install dependencies (with Windows DirectML GPU acceleration)
+        shell: pwsh
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
+          pip uninstall -y onnxruntime
+          pip install onnxruntime-directml
+          python -c "import numpy, cv2, insightface, onnxruntime as ort; p = ort.get_available_providers(); print('Windows ORT providers:', p, 'numpy:', numpy.__version__); assert 'DmlExecutionProvider' in p"
 
       - name: Bundle static FFmpeg & FFprobe (Windows x64)
         shell: pwsh
@@ -103,9 +107,10 @@ jobs:
 
             **免装 Python、免装 FFmpeg，解压双击即用！**（已内置 Python 运行时、InsightFace 引擎与静态 FFmpeg/FFprobe）
 
-            ### 本版核心亮点（v1.2.0）
-            - **📚 批量导入头像包建「预设人脸图鉴库」**：在「演员特征库」页直接拖入 `.zip` 头像压缩包或一次多选上百张已命名的人物照片，自动剥离编号前缀（如 `087 - Name.jpg` → `Name`）、修复中文/重音编码、识别性别、过滤无人脸 Logo 图，几秒钟建成几十上百人的预设图鉴库；**默认不污染片库产生空目录**，扫描影片命中后才按需自动建文件夹！
-            - **🚀 推理提速 ~40% & 修复 Windows 打包崩溃**（自 v1.1.1 起仅加载 `detection / recognition / genderage` 三核心模块）。
+            ### 本版核心亮点（v1.3.0）
+            - **🚀 Windows 全系显卡硬件加速（DirectML）**：Windows 免安装版现已内置 `onnxruntime-directml`，无需安装 CUDA，开箱即调用 **NVIDIA / AMD / Intel 独立显卡或核显** 加速人脸识别（自动回退 CPU，页面顶部实时显示 `🚀 GPU (DirectML)` 徽章）。
+            - **⏸ 任务暂停 / 继续 + 实时断点续跑**：扫描识别时支持随时「⏸ 暂停 / ▶ 继续」或「⏹ 停止（保留进度）」，每处理 2 项及暂停/停止时均立刻落盘缓存，绝不丢失已扫数据。
+            - **📚 批量导入头像包建「预设人脸图鉴库」**：直接拖入 `.zip` 头像包或上百张命名照片，几秒钟建成预设图鉴库，不产生空目录，命中影片后按需建文件夹。
             - **📦 可视化模型配置向导**：支持网页拖拽导入 `buffalo_l.zip`、同目录自动解压及国内镜像/系统代理一键下载。
 
             ### 下载说明

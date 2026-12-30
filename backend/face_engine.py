@@ -367,6 +367,15 @@ def select_onnx_providers() -> List[str]:
         return ["CPUExecutionProvider"]
 
 
+def describe_compute_providers(providers: List[str]) -> Dict[str, Any]:
+    first = providers[0] if providers else "CPUExecutionProvider"
+    if first == "CUDAExecutionProvider":
+        return {"mode": "cuda", "is_gpu": True, "label": "🚀 GPU (CUDA)", "providers": providers}
+    if first == "DmlExecutionProvider":
+        return {"mode": "directml", "is_gpu": True, "label": "🚀 GPU (DirectML)", "providers": providers}
+    return {"mode": "cpu", "is_gpu": False, "label": "💻 CPU", "providers": providers}
+
+
 class FaceOrganizerEngine:
     def __init__(self, data_dir: str, app_dir: Optional[str] = None):
         self.data_dir = data_dir
@@ -386,9 +395,12 @@ class FaceOrganizerEngine:
         os.makedirs(self.avatar_dir, exist_ok=True)
 
         self._model = None
+        self._active_providers: List[str] = select_onnx_providers()
         self._model_lock = threading.Lock()
         self._job_lock = threading.Lock()
         self._cancel_event = threading.Event()
+        self._pause_event = threading.Event()
+        self._pause_event.set()  # Set = running, Clear = paused
 
         self.config = self._load_config()
         self.ref_meta, self.ref_vecs = self._load_cache(self.ref_meta_path, self.ref_vecs_path)
@@ -397,14 +409,19 @@ class FaceOrganizerEngine:
 
         self.job_state: Dict[str, Any] = {
             "status": "idle",
+            "paused": False,
             "phase": "",
             "message": "",
             "current": 0,
             "total": 0,
+            "saved_count": 0,
             "started_at": None,
             "finished_at": None,
             "error": None,
         }
+
+    def get_compute_device_info(self) -> Dict[str, Any]:
+        return describe_compute_providers(self._active_providers)
 
     def _load_config(self) -> Dict[str, Any]:
         default_cfg = {
@@ -477,7 +494,6 @@ class FaceOrganizerEngine:
     def _get_model(self):
         with self._model_lock:
             if self._model is None:
-                # Auto-discover/repair local buffalo_l.zip or misplaced folder before loading
                 self.model_manager.auto_discover_and_repair()
                 if not self.model_manager.is_ready():
                     raise RuntimeError(
@@ -486,16 +502,34 @@ class FaceOrganizerEngine:
                     )
                 from insightface.app import FaceAnalysis
                 providers = select_onnx_providers()
-                # Only load the 3 modules we actually use (detection + ArcFace recognition + genderage).
-                # Skips 1k3d68/2d106det landmarks: ~40% faster, lower RAM, and avoids PyInstaller meanshape_68.pkl lookup bug.
-                app = FaceAnalysis(
-                    name="buffalo_l",
-                    root=self.model_root,
-                    allowed_modules=["detection", "recognition", "genderage"],
-                    providers=providers,
-                )
-                app.prepare(ctx_id=0, det_size=(640, 640))
-                self._model = app
+                # Try GPU (CUDA/DirectML) first; automatically fall back to CPU if any GPU driver fails
+                try:
+                    app = FaceAnalysis(
+                        name="buffalo_l",
+                        root=self.model_root,
+                        allowed_modules=["detection", "recognition", "genderage"],
+                        providers=providers,
+                    )
+                    app.prepare(ctx_id=0, det_size=(640, 640))
+                    # Read actually active providers from detection session
+                    det_sess = getattr(app.det_model, "session", None)
+                    actual = det_sess.get_providers() if det_sess is not None else providers
+                    self._active_providers = list(actual)
+                    self._model = app
+                except Exception as gpu_err:
+                    if providers != ["CPUExecutionProvider"]:
+                        print(f"[FaceCast] GPU provider failed ({gpu_err}), falling back to CPUExecutionProvider", flush=True)
+                        app = FaceAnalysis(
+                            name="buffalo_l",
+                            root=self.model_root,
+                            allowed_modules=["detection", "recognition", "genderage"],
+                            providers=["CPUExecutionProvider"],
+                        )
+                        app.prepare(ctx_id=-1, det_size=(640, 640))
+                        self._active_providers = ["CPUExecutionProvider"]
+                        self._model = app
+                    else:
+                        raise
             return self._model
 
     def get_folder_role(self, folder: str) -> str:
@@ -1462,12 +1496,15 @@ class FaceOrganizerEngine:
             if self.job_state["status"] == "running":
                 return False
             self._cancel_event.clear()
+            self._pause_event.set()
             self.job_state = {
                 "status": "running",
+                "paused": False,
                 "phase": "presets",
                 "message": f"正在从 {len(entries)} 张头像批量提取人脸特征...",
                 "current": 0,
                 "total": len(entries),
+                "saved_count": 0,
                 "started_at": time.time(),
                 "finished_at": None,
                 "error": None,
@@ -1493,10 +1530,11 @@ class FaceOrganizerEngine:
             skipped_no_face = 0
 
             for idx, (raw_name, content) in enumerate(entries, 1):
-                if self._cancel_event.is_set():
+                if self._wait_if_paused():
                     self.job_state.update({
                         "status": "cancelled",
-                        "message": "导入已取消",
+                        "paused": False,
+                        "message": "导入已停止",
                         "finished_at": time.time(),
                     })
                     return
@@ -1811,12 +1849,16 @@ class FaceOrganizerEngine:
             if self.job_state["status"] == "running":
                 return False
             self._cancel_event.clear()
+            self._pause_event.set()
+            dev_label = self.get_compute_device_info()["label"]
             self.job_state = {
                 "status": "running",
+                "paused": False,
                 "phase": "loading",
-                "message": "正在加载本地 InsightFace 模型...",
+                "message": f"正在加载本地视觉模型 ({dev_label})...",
                 "current": 0,
                 "total": 0,
+                "saved_count": 0,
                 "started_at": time.time(),
                 "finished_at": None,
                 "error": None,
@@ -1829,8 +1871,41 @@ class FaceOrganizerEngine:
             th.start()
             return True
 
+    def pause_job(self) -> bool:
+        if self.job_state.get("status") != "running":
+            return False
+        self._pause_event.clear()
+        self.job_state["paused"] = True
+        return True
+
+    def resume_job(self) -> bool:
+        if self.job_state.get("status") != "running":
+            return False
+        self._pause_event.set()
+        self.job_state["paused"] = False
+        return True
+
     def cancel_job(self):
         self._cancel_event.set()
+        self._pause_event.set()  # Unblock immediately if paused
+
+    def _wait_if_paused(self, flush_fn=None) -> bool:
+        """Blocks while paused (flushing cache immediately). Returns True if cancelled."""
+        if not self._pause_event.is_set():
+            if flush_fn:
+                try:
+                    flush_fn()
+                except Exception:
+                    pass
+            prev_msg = self.job_state.get("message", "")
+            self.job_state["paused"] = True
+            self.job_state["message"] = f"⏸ 已暂停（已安全缓存 {self.job_state.get('saved_count', 0)} 项，随时可点继续）"
+            while not self._pause_event.is_set() and not self._cancel_event.is_set():
+                time.sleep(0.25)
+            self.job_state["paused"] = False
+            if not self._cancel_event.is_set():
+                self.job_state["message"] = prev_msg
+        return self._cancel_event.is_set()
 
     def _run_job(
         self,
@@ -1876,8 +1951,15 @@ class FaceOrganizerEngine:
                     "total": len(performer_dirs),
                 })
                 ref_changed = False
+
+                def flush_refs():
+                    nonlocal ref_changed
+                    if ref_changed:
+                        self._save_cache(self.ref_meta_path, self.ref_vecs_path, self.ref_meta, self.ref_vecs)
+                        ref_changed = False
+
                 for idx, folder in enumerate(performer_dirs, 1):
-                    if self._cancel_event.is_set():
+                    if self._wait_if_paused(flush_refs):
                         break
                     self.job_state.update({
                         "current": idx,
@@ -1886,16 +1968,17 @@ class FaceOrganizerEngine:
                     updated = self._index_single_ref_folder(app, root_dir, folder, pool, force=force_refs)
                     if updated:
                         ref_changed = True
-                        if idx % 5 == 0:
-                            self._save_cache(self.ref_meta_path, self.ref_vecs_path, self.ref_meta, self.ref_vecs)
+                        self.job_state["saved_count"] = self.job_state.get("saved_count", 0) + 1
+                        if idx % 2 == 0:
+                            flush_refs()
 
-                if ref_changed:
-                    self._save_cache(self.ref_meta_path, self.ref_vecs_path, self.ref_meta, self.ref_vecs)
+                flush_refs()
 
             if self._cancel_event.is_set():
                 self.job_state.update({
                     "status": "cancelled",
-                    "message": "任务已取消（已提取的特征已自动缓存）",
+                    "paused": False,
+                    "message": f"已停止（刚才新提取的 {self.job_state.get('saved_count', 0)} 项特征已全部安全缓存，下次继续自动断点续跑）",
                     "finished_at": time.time(),
                 })
                 return
@@ -1903,6 +1986,7 @@ class FaceOrganizerEngine:
             if mode == "rebuild_refs":
                 self.job_state.update({
                     "status": "done",
+                    "paused": False,
                     "phase": "done",
                     "message": f"已重建 {len(performer_dirs)} 个演员目录特征库",
                     "finished_at": time.time(),
@@ -1918,8 +2002,15 @@ class FaceOrganizerEngine:
                 "total": len(targets),
             })
             tgt_changed = False
+
+            def flush_tgts():
+                nonlocal tgt_changed
+                if tgt_changed:
+                    self._save_cache(self.tgt_meta_path, self.tgt_vecs_path, self.tgt_meta, self.tgt_vecs)
+                    tgt_changed = False
+
             for idx, tinfo in enumerate(targets, 1):
-                if self._cancel_event.is_set():
+                if self._wait_if_paused(flush_tgts):
                     break
                 self.job_state.update({
                     "current": idx,
@@ -1928,16 +2019,17 @@ class FaceOrganizerEngine:
                 updated = self._index_single_target_video(app, tinfo, pool, force=False)
                 if updated:
                     tgt_changed = True
-                    if idx % 4 == 0:
-                        self._save_cache(self.tgt_meta_path, self.tgt_vecs_path, self.tgt_meta, self.tgt_vecs)
+                    self.job_state["saved_count"] = self.job_state.get("saved_count", 0) + 1
+                    if idx % 2 == 0:
+                        flush_tgts()
 
-            if tgt_changed:
-                self._save_cache(self.tgt_meta_path, self.tgt_vecs_path, self.tgt_meta, self.tgt_vecs)
+            flush_tgts()
 
             if self._cancel_event.is_set():
                 self.job_state.update({
                     "status": "cancelled",
-                    "message": "任务已取消（已扫描结果已缓存）",
+                    "paused": False,
+                    "message": f"已停止（已安全缓存 {self.job_state.get('saved_count', 0)} 项进度，下次点击识别会自动跳过已完成项）",
                     "finished_at": time.time(),
                 })
                 return
@@ -1945,6 +2037,7 @@ class FaceOrganizerEngine:
             elapsed = time.time() - (self.job_state["started_at"] or time.time())
             self.job_state.update({
                 "status": "done",
+                "paused": False,
                 "phase": "done",
                 "message": f"识别完成！共处理 {len(targets)} 部待分类影片（耗时 {elapsed:.1f}s）",
                 "finished_at": time.time(),

@@ -79,6 +79,14 @@
     }
     .model-pill.ok { background: var(--green-soft); color: #86efac; border-color: rgba(34,197,94,0.35); }
     .model-pill.missing { background: var(--amber-soft); color: #fcd34d; border-color: rgba(245,158,11,0.45); }
+    .compute-pill {
+      font-size: 10.5px; font-weight: 600; padding: 1px 8px; border-radius: 99px;
+      border: 1px solid var(--border); background: rgba(148,163,184,0.12); color: var(--text-dim);
+    }
+    .compute-pill.gpu {
+      background: linear-gradient(135deg, rgba(168,85,247,0.22), rgba(56,189,248,0.2));
+      color: #e9d5ff; border-color: rgba(192,132,252,0.45);
+    }
     .model-wizard {
       margin-top: 14px;
       background: linear-gradient(135deg, rgba(245, 158, 11, 0.10), rgba(56, 189, 248, 0.08));
@@ -178,6 +186,10 @@
       padding: 14px 18px; display: none;
     }
     .progress-box.visible { display: block; }
+    .progress-box.paused {
+      background: linear-gradient(90deg, rgba(245, 158, 11, 0.14), rgba(168, 85, 247, 0.08));
+      border-color: rgba(245, 158, 11, 0.55);
+    }
     .progress-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; font-size: 13px; }
     .progress-msg { font-weight: 600; color: #e0f2fe; }
     .progress-track { height: 7px; border-radius: 99px; background: rgba(15, 23, 42, 0.7); overflow: hidden; }
@@ -535,6 +547,7 @@
           <h1>
             FaceCast 识面
             <span class="os-pill" id="osPill">本地版</span>
+            <span class="compute-pill" id="computePill" title="当前 AI 推理加速模式">💻 CPU</span>
             <span class="model-pill" id="modelPill" title="点击查看或管理本地视觉模型状态">检测模型中...</span>
           </h1>
           <p>纯本地 InsightFace 人脸识别 · 照片建库 · 零预设聚类 · 二级分类 · 智能下载</p>
@@ -632,10 +645,14 @@
     <!-- Live Job Progress -->
     <section class="progress-box" id="progressBox">
       <div class="progress-head">
-        <div class="progress-msg" id="progressMsg">准备中...</div>
-        <div style="display:flex;align-items:center;gap:10px;">
+        <div>
+          <div class="progress-msg" id="progressMsg">准备中...</div>
+          <div id="progressSavedHint" style="font-size:11.5px;color:var(--text-dim);margin-top:2px;">已提取的特征会实时自动落盘缓存，暂停或停止都不会丢失进度</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <span id="progressCount" style="color:var(--text-dim);font-variant-numeric:tabular-nums;"></span>
-          <button class="btn btn-sm btn-danger" id="btnCancelJob">取消任务</button>
+          <button class="btn btn-sm" id="btnPauseResumeJob">⏸ 暂停</button>
+          <button class="btn btn-sm btn-danger" id="btnCancelJob" title="停止任务，已扫完的数据会全部保留在本地缓存中">⏹ 停止（保留进度）</button>
         </div>
       </div>
       <div class="progress-track">
@@ -969,6 +986,9 @@
           state.platform = cfg.platform;
           $("osPill").textContent = cfg.platform.os;
           $("btnRevealRoot").textContent = cfg.platform.file_manager;
+        }
+        if (cfg.compute_device) {
+          updateComputePill(cfg.compute_device);
         }
         if (cfg.root_dir) {
           state.rootDir = cfg.root_dir;
@@ -2010,16 +2030,42 @@
       $("btnIndexMissingRefs").disabled = busy;
     }
 
+    function updateComputePill(dev) {
+      if (!dev) return;
+      const el = $("computePill");
+      el.textContent = dev.label || "💻 CPU";
+      el.classList.toggle("gpu", Boolean(dev.is_gpu));
+    }
+
+    let isJobPaused = false;
+
     function updateProgressUI(job) {
+      if (job.compute_device) updateComputePill(job.compute_device);
       const box = $("progressBox");
       if (job.status === "running") {
         box.classList.add("visible");
+        isJobPaused = Boolean(job.paused);
+        box.classList.toggle("paused", isJobPaused);
         $("progressMsg").textContent = job.message || "处理中...";
+        const saved = job.saved_count || 0;
+        $("progressSavedHint").textContent = saved > 0
+          ? `✓ 本轮已安全落盘缓存 ${saved} 项（随时可暂停或停止，下次点击识别自动断点续跑）`
+          : "已提取的特征会实时自动落盘缓存，暂停或停止都不会丢失进度";
+        const prBtn = $("btnPauseResumeJob");
+        if (isJobPaused) {
+          prBtn.textContent = "▶ 继续";
+          prBtn.className = "btn btn-sm btn-success";
+        } else {
+          prBtn.textContent = "⏸ 暂停";
+          prBtn.className = "btn btn-sm";
+        }
         const pct = job.total > 0 ? Math.min(100, Math.round((job.current / job.total) * 100)) : 12;
         $("progressFill").style.width = `${pct}%`;
         $("progressCount").textContent = job.total > 0 ? `${job.current} / ${job.total} (${pct}%)` : "";
       } else {
         box.classList.remove("visible");
+        box.classList.remove("paused");
+        isJobPaused = false;
       }
     }
 
@@ -2080,9 +2126,21 @@
     });
     $("btnIndexMissingRefs").addEventListener("click", () => triggerAnalyze("incremental"));
     $("btnFindSimilarLib").addEventListener("click", () => loadSimilarFolders(null, false));
+    $("btnPauseResumeJob").addEventListener("click", async () => {
+      try {
+        if (isJobPaused) {
+          await api("/api/jobs/resume", { method: "POST" });
+          toast("已继续识别任务");
+        } else {
+          await api("/api/jobs/pause", { method: "POST" });
+          toast("正在暂停并保存当前进度...");
+        }
+        checkJobStatus();
+      } catch (e) { toast(e.message, "err"); }
+    });
     $("btnCancelJob").addEventListener("click", async () => {
       await api("/api/jobs/cancel", { method: "POST" });
-      toast("正在停止任务...");
+      toast("正在停止任务并保存已扫描进度...");
     });
     $("libSearch").addEventListener("input", renderLibrary);
 
